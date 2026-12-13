@@ -6,6 +6,7 @@
 //
 
 import SwiftUI
+import UIKit
 
 struct ProbeView: View {
     @StateObject private var model = ProbeModel()
@@ -45,6 +46,25 @@ struct ProbeView: View {
                     .padding(.horizontal, 8).padding(.vertical, 3)
                     .background(Capsule().fill(ProbeTheme.ember.opacity(0.13)))
                 Spacer()
+                Button {
+                    UIPasteboard.general.string = model.logText
+                    Haptics.tap()
+                } label: {
+                    Image(systemName: "doc.on.doc")
+                        .font(.system(size: 13, weight: .semibold))
+                        .foregroundStyle(ProbeTheme.inkDim)
+                        .frame(width: 32, height: 32)
+                }
+                if #available(iOS 16.0, *) {
+                    if let url = model.logFileURL() {
+                        ShareLink(item: url) {
+                            Image(systemName: "square.and.arrow.up")
+                                .font(.system(size: 13, weight: .semibold))
+                                .foregroundStyle(ProbeTheme.inkDim)
+                                .frame(width: 32, height: 32)
+                        }
+                    }
+                }
             }
 
             ProbeCard(pad: 22) {
@@ -129,18 +149,7 @@ struct ProbeView: View {
 
     private func reasonCard(_ text: String) -> some View {
         VStack(alignment: .leading, spacing: 10) {
-            HStack {
-                ProbeLabel(text: "原因")
-                Spacer()
-                Button {
-                    UIPasteboard.general.string = model.logText
-                    Haptics.tap()
-                } label: {
-                    Image(systemName: "doc.on.doc")
-                        .font(.system(size: 12, weight: .semibold))
-                        .foregroundStyle(ProbeTheme.inkDim)
-                }
-            }
+            ProbeLabel(text: "原因")
             ProbeCard(pad: 14) {
                 Text(text)
                     .font(ProbeTheme.mono)
