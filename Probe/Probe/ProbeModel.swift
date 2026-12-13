@@ -59,6 +59,29 @@ final class ProbeModel: ObservableObject {
     var passed: Bool { finished && granted > 0 }
     var logText: String { log.joined(separator: "\n") }
 
+    /// Writes the current log to a temp file so it can leave the app through
+    /// the share sheet as a real attachment.
+    func logFileURL() -> URL? {
+        let stamp = ISO8601DateFormatter().string(from: Date())
+            .replacingOccurrences(of: ":", with: "-")
+        let name = "HotBox-probe-\(stamp).txt"
+        let url = FileManager.default.temporaryDirectory.appendingPathComponent(name)
+        let header = """
+        HotBox probe log
+        date: \(Date())
+        verdict: \(passed ? "pass" : (finished ? "fail" : "not run"))
+        roots granted: \(granted)/\(rows.count)
+        xpc: \(connected ? "connected" : "down")
+
+        """
+        do {
+            try (header + logText).write(to: url, atomically: true, encoding: .utf8)
+            return url
+        } catch {
+            return nil
+        }
+    }
+
     var headline: String {
         if running { return "正在连接 VoiceShortcuts、伪造 bookmark、领取沙盒扩展" }
         if !finished { return "还没跑过" }
