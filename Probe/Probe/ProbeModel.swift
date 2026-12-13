@@ -58,6 +58,14 @@ final class ProbeModel: ObservableObject {
     deinit { if let observer { NotificationCenter.default.removeObserver(observer) } }
 
     var granted: Int { rows.filter(\.granted).count }
+    var total: Int { rows.count }
+
+    func shortName(_ path: String) -> String {
+        if path.hasSuffix("Containers/Data/Application") { return "应用容器" }
+        if path.hasSuffix("/Media") { return "相册媒体" }
+        if path.hasSuffix("/Library") { return "系统资料库" }
+        return (path as NSString).lastPathComponent
+    }
     var allHot: Bool { finished && !rows.isEmpty && granted == rows.count }
     var partial: Bool { finished && granted > 0 && !allHot }
     var passed: Bool { allHot }
