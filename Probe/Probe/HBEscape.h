@@ -58,6 +58,7 @@ extern NSNotificationName const HBEscapeDidChangeNotification;
 /// Persists a bookmark of a folder picked in Files ("On My iPhone").
 /// The folder contents are never read; only its FileProvider id is borrowed.
 - (BOOL)storeCarrierBookmark:(NSData *)bookmark error:(NSString *_Nullable *_Nullable)error;
+- (BOOL)adoptSelfCarrier;
 - (void)clearCarrier;
 - (nullable NSData *)storedCarrierBookmark;
 
