@@ -26,7 +26,7 @@ jobs:
           if [ $status -ne 0 ]; then
             echo "---- diagnostics ----"
             grep -n -E ":[0-9]+:[0-9]+: (error|fatal error):" /tmp/build.log | head -40
-            { echo "### Build diagnostics"; echo '```'; grep -E ":[0-9]+:[0-9]+: (error|fatal error):" /tmp/build.log | head -30; echo '```'; } >> "$GITHUB_STEP_SUMMARY"
+            { echo "### Build diagnostics"; echo '```'; grep -E "error:|error :" /tmp/build.log | head -40; echo '--- tail ---'; tail -60 /tmp/build.log; echo '```'; } >> "$GITHUB_STEP_SUMMARY"
           fi
           exit $status
       - name: Package IPA
