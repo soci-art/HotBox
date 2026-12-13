@@ -2,21 +2,45 @@
 //  ProbeModel.swift
 //  HotBox Probe
 //
-//  Swift face of HBEscape: mirrors state, keeps XPC work off the main thread.
+//  Runs the hotd0g chain and turns it into one verdict plus three reasons.
 //
 
 import Foundation
 import Combine
 import UIKit
+import SwiftUI
+
+struct ProbeStep {
+    enum State { case pass, fail, skip, running
+        var symbol: String {
+            switch self {
+            case .pass: return "checkmark.circle.fill"
+            case .fail: return "xmark.circle.fill"
+            case .skip: return "minus.circle"
+            case .running: return "circle.dotted"
+            }
+        }
+        var tint: Color {
+            switch self {
+            case .pass: return ProbeTheme.ember
+            case .fail: return ProbeTheme.ink
+            case .skip: return ProbeTheme.ash
+            case .running: return ProbeTheme.ash
+            }
+        }
+    }
+    let title: String
+    let reason: String
+    let state: State
+}
 
 final class ProbeModel: ObservableObject {
     @Published private(set) var rows: [HBEscapeRootStatus] = []
     @Published private(set) var log: [String] = []
     @Published private(set) var connected = false
     @Published private(set) var hasCarrier = false
-    @Published private(set) var carrierPath: String?
-    @Published private(set) var token: String?
-    @Published private(set) var busy = false
+    @Published private(set) var running = false
+    @Published private(set) var finished = false
     @Published var banner: String?
 
     private var observer: NSObjectProtocol?
@@ -29,28 +53,43 @@ final class ProbeModel: ObservableObject {
         ) { [weak self] _ in self?.pull() }
     }
 
-    deinit {
-        if let observer { NotificationCenter.default.removeObserver(observer) }
-    }
+    deinit { if let observer { NotificationCenter.default.removeObserver(observer) } }
 
     var granted: Int { rows.filter(\.granted).count }
-    var total: Int { rows.count }
-    var allHot: Bool { !rows.isEmpty && granted == rows.count }
-    var heatLabel: String { "\(granted)/\(total)" }
+    var passed: Bool { finished && granted > 0 }
     var logText: String { log.joined(separator: "\n") }
 
-    var maskedToken: String? {
-        guard let token else { return nil }
-        let parts = token.components(separatedBy: ";")
-        guard parts.count >= 2, let last = parts.last else { return "••••" }
-        return "\(parts[0]);••••;\(last)"
+    var headline: String {
+        if running { return "正在连接 VoiceShortcuts、伪造 bookmark、领取沙盒扩展" }
+        if !finished { return "还没跑过" }
+        if granted > 0 { return "本机这套签名下，hotd0g 可用，已点亮 \(granted) 个根" }
+        return "本机这套签名下，链路断在下面某一步"
     }
 
-    func shortName(_ path: String) -> String {
-        if path.hasSuffix("Containers/Data/Application") { return "App 容器" }
-        if path.hasSuffix("/Media") { return "相册媒体" }
-        if path.hasSuffix("/Library") { return "系统资料库" }
-        return (path as NSString).lastPathComponent
+    var failureDetail: String? {
+        guard finished, granted == 0 else { return nil }
+        return log.suffix(14).joined(separator: "\n")
+    }
+
+    var steps: [ProbeStep] {
+        let stage1: ProbeStep.State = running ? .running : (connected ? .pass : .fail)
+        let stage2: ProbeStep.State = running ? .running : (connected ? (hasCarrier ? .pass : .fail) : .skip)
+        let stage3: ProbeStep.State = running ? .running : (granted > 0 ? .pass : (connected ? .fail : .skip))
+
+        return [
+            ProbeStep(title: "VoiceShortcuts XPC",
+                      reason: connected ? "resume 成功，daemon 接受本次连接"
+                                        : "resume 失败：签名档位不对，或 daemon 拒绝该进程",
+                      state: stage1),
+            ProbeStep(title: "伪造 FileProvider bookmark",
+                      reason: !connected ? "上一步没通，未执行"
+                             : (hasCarrier ? "自带 bookmark 已就绪，fpid 重写完成" : "bookmark 生成失败"),
+                      state: stage2),
+            ProbeStep(title: "sandbox_extension_consume",
+                      reason: granted > 0 ? "拿到读写的沙盒扩展，共 \(granted) 个根"
+                             : (!connected ? "上一步没通，未执行" : "consume 返回 -1：路径越界或被拒"),
+                      state: stage3)
+        ]
     }
 
     func pull() {
@@ -58,56 +97,23 @@ final class ProbeModel: ObservableObject {
         log = HBEscape.shared().logLines
         connected = HBEscape.shared().isConnected
         hasCarrier = HBEscape.shared().hasCarrier
-        carrierPath = HBEscape.shared().carrierPath
     }
 
     func run() {
-        guard !busy else { return }
-        busy = true
+        guard !running else { return }
+        running = true
+        finished = false
         banner = nil
         Haptics.tap()
         Task.detached(priority: .userInitiated) {
-            if !HBEscape.shared().hasCarrier {
-                _ = HBEscape.shared().adoptSelfCarrier()
-            }
-            let n = HBEscape.shared().grantAllRoots()
+            if !HBEscape.shared().hasCarrier { _ = HBEscape.shared().adoptSelfCarrier() }
+            _ = HBEscape.shared().grantAllRoots()
             await MainActor.run {
-                self.busy = false
                 self.pull()
-                if n > 0 { Haptics.ok() } else {
-                    Haptics.warn()
-                    self.banner = self.hasCarrier
-                        ? "链路没通：看日志里 XPC / resolve / consume 哪一步断了。"
-                        : "先选一个「我的 iPhone」里的文件夹当载体。"
-                }
+                self.running = false
+                self.finished = true
+                if self.granted > 0 { Haptics.ok() } else { Haptics.warn() }
             }
         }
-    }
-
-    func makeToken() {
-        guard let first = rows.first(where: { $0.granted })?.path else {
-            banner = "先让至少一个根点亮，再签发令牌。"
-            Haptics.warn()
-            return
-        }
-        Task.detached(priority: .userInitiated) {
-            let value = HBEscape.shared().issueToken(forPath: first)
-            await MainActor.run {
-                self.token = value
-                if let value {
-                    UIPasteboard.general.string = value
-                    self.banner = "令牌已复制（\(value.count) 字节）"
-                    Haptics.ok()
-                } else {
-                    self.banner = "签发失败"
-                    Haptics.warn()
-                }
-            }
-        }
-    }
-
-    func clearLog() {
-        HBEscape.shared().clearLog()
-        pull()
     }
 }
