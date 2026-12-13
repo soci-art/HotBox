@@ -1,0 +1,553 @@
+//
+//  HBEscape.m
+//  HotBox
+//
+//  Port of blobswap's blob_swap.m (rooootdev, GPL-3.0) adapted to run inside
+//  the container process, with the Library root added and with a state model
+//  the SwiftUI layer can observe.
+//
+
+#import "HBEscape.h"
+#import "HBBookmark.h"
+
+#import <dlfcn.h>
+#import <objc/runtime.h>
+#import <unistd.h>
+
+// Private libSystem entry points. Present since iOS 9; declared here because
+// they are not in the public SDK headers.
+extern int64_t sandbox_extension_consume(const char *token);
+extern char *sandbox_extension_issue_file(const char *extension_class,
+                                          const char *path, uint32_t flags);
+
+NSString *const HBRootAppContainers = @"/private/var/mobile/Containers/Data/Application";
+NSString *const HBRootMedia = @"/private/var/mobile/Media";
+NSString *const HBRootLibrary = @"/private/var/mobile/Library";
+
+NSNotificationName const HBEscapeDidChangeNotification = @"HBEscapeDidChangeNotification";
+
+static NSString *const kHBCarrierDefaultsKey = @"HBCarrierBookmark";
+static NSString *const kHBExtensionClass = @"com.apple.app-sandbox.read-write";
+static const NSUInteger kHBMaxLogLines = 400;
+static const NSTimeInterval kHBResolveTimeout = 6.0;
+static const NSTimeInterval kHBAutoResolveTimeout = 2.5;
+
+@class FPSandboxingURLWrapper;
+
+@protocol HBVoiceShortcutManagerXPCInterface <NSObject>
+- (void)resolveBookmarkData:(NSData *)data
+                 completion:(void (^)(FPSandboxingURLWrapper *wrapper,
+                                      NSData *unused,
+                                      NSError *error))reply;
+@end
+
+@interface HBEscape ()
+- (instancetype)initPrivate;
+@end
+
+#pragma mark - Root status
+
+@implementation HBEscapeRootStatus
+- (NSString *)description {
+    return [NSString stringWithFormat:@"<%@ granted=%d before=%d %@>",
+            self.path, self.granted, self.readableBefore, self.message ?: @""];
+}
+@end
+
+#pragma mark - Escape
+
+@implementation HBEscape {
+    NSXPCConnection *_connection;
+    id<HBVoiceShortcutManagerXPCInterface> _proxy;
+    NSData *_carrier;
+    NSMutableArray<NSString *> *_log;
+    NSMutableDictionary<NSString *, HBEscapeRootStatus *> *_status;
+    NSMutableArray<NSString *> *_order;
+    NSLock *_lock;
+    NSTimeInterval _resolveTimeout;
+}
+
++ (HBEscape *)shared {
+    static HBEscape *shared;
+    static dispatch_once_t once;
+    dispatch_once(&once, ^{
+        shared = [[HBEscape alloc] initPrivate];
+    });
+    return shared;
+}
+
+- (instancetype)initPrivate {
+    self = [super init];
+    if (self) {
+        _log = [NSMutableArray array];
+        _status = [NSMutableDictionary dictionary];
+        _order = [NSMutableArray array];
+        _lock = [[NSLock alloc] init];
+        _resolveTimeout = kHBResolveTimeout;
+        for (NSString *path in [HBEscape seedRoots]) {
+            HBEscapeRootStatus *entry = [HBEscapeRootStatus new];
+            entry.path = path;
+            entry.readableBefore = access(path.fileSystemRepresentation, R_OK) == 0;
+            _status[path] = entry;
+            [_order addObject:path];
+        }
+    }
+    return self;
+}
+
++ (NSArray<NSString *> *)seedRoots {
+    return @[ HBRootAppContainers, HBRootMedia, HBRootLibrary ];
+}
+
+/// Everything under /private/var/mobile that exists. Only meaningful after at
+/// least one grant, because before that the sandbox hides the listing.
++ (NSArray<NSString *> *)discoveredRoots {
+    NSString *mobile = @"/private/var/mobile";
+    NSMutableArray *paths = [NSMutableArray array];
+    NSArray *children = [[NSFileManager defaultManager] contentsOfDirectoryAtPath:mobile error:nil];
+    for (NSString *name in children) {
+        if ([name hasPrefix:@"."]) continue;
+        NSString *full = [mobile stringByAppendingPathComponent:name];
+        BOOL isDir = NO;
+        if ([[NSFileManager defaultManager] fileExistsAtPath:full isDirectory:&isDir] && isDir) {
+            [paths addObject:full];
+        }
+    }
+    return paths;
+}
+
++ (NSArray<NSString *> *)rootPaths {
+    NSMutableArray *all = [[self seedRoots] mutableCopy];
+    for (NSString *path in [self discoveredRoots]) {
+        if (![all containsObject:path]) [all addObject:path];
+    }
+    return all;
+}
+
+#pragma mark Log
+
+- (void)appendLog:(NSString *)line {
+    if (!line.length) return;
+
+    NSString *stamped = [NSString stringWithFormat:@"%@ %@",
+                         [NSDateFormatter localizedStringFromDate:NSDate.date
+                                                        dateStyle:NSDateFormatterNoStyle
+                                                        timeStyle:NSDateFormatterMediumStyle],
+                         line];
+    NSLog(@"[HotBox] %@", line);
+
+    [_lock lock];
+    [_log addObject:stamped];
+    while (_log.count > kHBMaxLogLines) {
+        [_log removeObjectAtIndex:0];
+    }
+    [_lock unlock];
+
+    dispatch_async(dispatch_get_main_queue(), ^{
+        [NSNotificationCenter.defaultCenter postNotificationName:HBEscapeDidChangeNotification
+                                                          object:nil];
+    });
+}
+
+- (NSArray<NSString *> *)logLines {
+    [_lock lock];
+    NSArray *copy = [_log copy];
+    [_lock unlock];
+    return copy;
+}
+
+- (void)clearLog {
+    [_lock lock];
+    [_log removeAllObjects];
+    [_lock unlock];
+    dispatch_async(dispatch_get_main_queue(), ^{
+        [NSNotificationCenter.defaultCenter postNotificationName:HBEscapeDidChangeNotification
+                                                          object:nil];
+    });
+}
+
+- (NSArray<HBEscapeRootStatus *> *)rootStatuses {
+    [_lock lock];
+    NSMutableArray *rows = [NSMutableArray array];
+    for (NSString *path in _order) {
+        HBEscapeRootStatus *entry = _status[path];
+        if (entry) [rows addObject:entry];
+    }
+    [_lock unlock];
+    return rows;
+}
+
+- (void)setStatus:(HBEscapeRootStatus *)entry granted:(BOOL)granted message:(NSString *)message {
+    [_lock lock];
+    entry.granted = granted;
+    entry.message = message;
+    [_lock unlock];
+
+    dispatch_async(dispatch_get_main_queue(), ^{
+        [NSNotificationCenter.defaultCenter postNotificationName:HBEscapeDidChangeNotification
+                                                          object:nil];
+    });
+}
+
+#pragma mark Carrier
+
+- (nullable NSData *)storedCarrierBookmark {
+    NSData *data = [NSUserDefaults.standardUserDefaults dataForKey:kHBCarrierDefaultsKey];
+    if (data.length && hb_bookmark_has_fpid(data.bytes, data.length)) {
+        return data;
+    }
+    return nil;
+}
+
+- (BOOL)hasCarrier {
+    return _carrier.length > 0;
+}
+
+- (NSString *)carrierPath {
+    NSData *data = _carrier ?: [self storedCarrierBookmark];
+    if (!data.length) return nil;
+
+    BOOL stale = NO;
+    NSURL *url = [NSURL URLByResolvingBookmarkData:data
+                                           options:0
+                                     relativeToURL:nil
+                               bookmarkDataIsStale:&stale
+                                             error:nil];
+    return url.path;
+}
+
+- (BOOL)storeCarrierBookmark:(NSData *)bookmark error:(NSString **)error {
+    if (!bookmark.length || !hb_bookmark_is_bookmark(bookmark.bytes, bookmark.length)) {
+        if (error) *error = @"不是有效的 bookmark 数据";
+        return NO;
+    }
+    if (!hb_bookmark_has_fpid(bookmark.bytes, bookmark.length)) {
+        if (error) *error = @"这个文件夹没有 FileProvider id，换一个「我的 iPhone」下的普通文件夹";
+        return NO;
+    }
+
+    char *fpid = NULL;
+    if (hb_bookmark_get_fpid(bookmark.bytes, bookmark.length, &fpid) && fpid) {
+        [self appendLog:[NSString stringWithFormat:@"载体已设置：%s", fpid]];
+        free(fpid);
+    }
+
+    _carrier = [bookmark copy];
+    [NSUserDefaults.standardUserDefaults setObject:bookmark forKey:kHBCarrierDefaultsKey];
+    return YES;
+}
+
+- (void)clearCarrier {
+    _carrier = nil;
+    [NSUserDefaults.standardUserDefaults removeObjectForKey:kHBCarrierDefaultsKey];
+    [self appendLog:@"载体已清除"];
+}
+
+#pragma mark XPC
+
+- (BOOL)isConnected {
+    return _proxy != nil;
+}
+
+- (BOOL)prepareIfNeeded {
+    @synchronized (self) {
+        if (_proxy) return YES;
+
+        if (!_carrier.length) {
+            _carrier = [self storedCarrierBookmark];
+        }
+        if (!_carrier.length) {
+            [self appendLog:@"没有载体 bookmark，先在设置里选一个「我的 iPhone」文件夹"];
+            return NO;
+        }
+
+        dlopen("/System/Library/PrivateFrameworks/VoiceShortcuts.framework/VoiceShortcuts",
+               RTLD_NOW);
+
+        Protocol *protocol = NSProtocolFromString(@"VCVoiceShortcutManagerXPCInterface");
+        if (!protocol) {
+            [self appendLog:@"VoiceShortcuts 协议不可用（系统版本问题）"];
+            return NO;
+        }
+
+        SEL initWithMachService = NSSelectorFromString(@"initWithMachServiceName:options:");
+        if (![NSXPCConnection instancesRespondToSelector:initWithMachService]) {
+            [self appendLog:@"NSXPCConnection 不接受 mach service（签名档位问题）"];
+            return NO;
+        }
+
+#pragma clang diagnostic push
+#pragma clang diagnostic ignored "-Warc-performSelector-leaks"
+        _connection = [[NSXPCConnection alloc] performSelector:initWithMachService
+                                                    withObject:@"com.apple.siri.VoiceShortcuts.xpc"
+                                                    withObject:nil];
+#pragma clang diagnostic pop
+
+        if (!_connection) {
+            [self appendLog:@"无法创建 XPC 连接"];
+            return NO;
+        }
+
+        __weak typeof(self) weakSelf = self;
+        _connection.remoteObjectInterface = [NSXPCInterface interfaceWithProtocol:protocol];
+        _connection.invalidationHandler = ^{
+            [weakSelf appendLog:@"XPC 连接已失效"];
+        };
+        _connection.interruptionHandler = ^{
+            [weakSelf appendLog:@"XPC 连接被中断（通常是签名档位不对）"];
+        };
+
+        [_connection resume];
+
+        _proxy = [_connection remoteObjectProxyWithErrorHandler:^(NSError *error) {
+            [weakSelf appendLog:[NSString stringWithFormat:@"XPC 错误：%@ (%ld)",
+                                 error.domain, (long)error.code]];
+        }];
+
+        if (!_proxy) {
+            [self appendLog:@"拿不到远程代理"];
+            return NO;
+        }
+
+        [self appendLog:@"已连接 VoiceShortcuts"];
+        return YES;
+    }
+}
+
+#pragma mark Forging
+
+/// Maps a target path onto the traversal blobswap uses. nil when the target is
+/// outside the three roots we are allowed to reach.
+static NSString *HBRelativePathForTarget(NSString *target) {
+    NSString *mobile = @"/private/var/mobile";
+
+    if ([target hasPrefix:[mobile stringByAppendingString:@"/"]]) {
+        NSString *suffix = [target substringFromIndex:mobile.length + 1];
+        // Containers is one level shallower than the rest in the provider's view.
+        if ([suffix isEqualToString:@"Containers"] || [suffix hasPrefix:@"Containers/"]) {
+            NSString *tail = [suffix substringFromIndex:@"Containers".length];
+            if ([tail hasPrefix:@"/"]) tail = [tail substringFromIndex:1];
+            return [@"../../../../" stringByAppendingString:tail.length ? [@"Containers/" stringByAppendingString:tail] : @"Containers"];
+        }
+        return [@"../../../../../" stringByAppendingString:suffix];
+    }
+    return nil;
+}
+
+static NSString *HBNormalizePath(NSString *path) {
+    if ([path hasPrefix:@"/var/"]) {
+        return [@"/private" stringByAppendingString:path];
+    }
+    return path;
+}
+
+#pragma mark Grant
+
+- (BOOL)grantRoot:(NSString *)rawPath {
+    NSString *target = HBNormalizePath(rawPath);
+    HBEscapeRootStatus *entry = nil;
+    for (HBEscapeRootStatus *row in self.rootStatuses) {
+        if ([row.path isEqualToString:target]) {
+            entry = row;
+            break;
+        }
+    }
+    if (!entry) {
+        entry = [HBEscapeRootStatus new];
+        entry.path = target;
+        [_lock lock];
+        _status[target] = entry;
+        [_order addObject:target];
+        [_lock unlock];
+    }
+    entry.readableBefore = access(target.fileSystemRepresentation, R_OK) == 0;
+
+    @synchronized (self) {
+        if (![self prepareIfNeeded]) {
+            [self setStatus:entry granted:NO message:@"未连接"];
+            return NO;
+        }
+
+        NSString *relative = HBRelativePathForTarget(target);
+        if (!relative) {
+            [self appendLog:[NSString stringWithFormat:@"拒绝目标（不在三个根内）：%@", target]];
+            [self setStatus:entry granted:NO message:@"路径不在允许范围"];
+            return NO;
+        }
+
+        NSData *carrier = _carrier;
+        char *fpidTemplate = NULL;
+        if (!carrier.length || !hb_bookmark_get_fpid(carrier.bytes, carrier.length, &fpidTemplate)) {
+            [self appendLog:@"载体里没有 fpid 记录"];
+            [self setStatus:entry granted:NO message:@"载体无效"];
+            free(fpidTemplate);
+            return NO;
+        }
+
+        // fp:/<blob>/<provider>/<domain>/<item>, blob borrowed unchanged.
+        NSString *template = @(fpidTemplate);
+        free(fpidTemplate);
+
+        NSArray<NSString *> *parts = [template componentsSeparatedByString:@"/"];
+        if (parts.count < 4) {
+            [self appendLog:@"载体 id 结构异常"];
+            [self setStatus:entry granted:NO message:@"载体 id 异常"];
+            return NO;
+        }
+        NSString *blob = parts[1];
+
+        NSString *fpid = [NSString stringWithFormat:
+                          @"fp:/%@/com.apple.mobileslideshow.PhotosFileProvider//%@", blob, relative];
+        [self appendLog:[NSString stringWithFormat:@"目标 %@（授权前可读=%d）",
+                         target, entry.readableBefore]];
+        [self appendLog:[NSString stringWithFormat:@"伪造 fpid：%@", fpid]];
+
+        uint8_t *forged = NULL;
+        size_t forgedLen = 0;
+        if (!hb_bookmark_replace_fpid(carrier.bytes, carrier.length, fpid.UTF8String,
+                                      &forged, &forgedLen)) {
+            [self appendLog:@"bookmark 改写失败"];
+            [self setStatus:entry granted:NO message:@"改写失败"];
+            return NO;
+        }
+        NSData *forgedData = [NSData dataWithBytesNoCopy:forged length:forgedLen freeWhenDone:YES];
+        [self appendLog:[NSString stringWithFormat:@"伪造 bookmark %lu 字节",
+                         (unsigned long)forgedData.length]];
+
+        __block FPSandboxingURLWrapper *wrapper = nil;
+        __block NSError *replyError = nil;
+        dispatch_semaphore_t sema = dispatch_semaphore_create(0);
+
+        [_proxy resolveBookmarkData:forgedData
+                         completion:^(FPSandboxingURLWrapper *w, NSData *unused, NSError *e) {
+            wrapper = w;
+            replyError = e;
+            dispatch_semaphore_signal(sema);
+        }];
+
+        if (dispatch_semaphore_wait(sema,
+                                    dispatch_time(DISPATCH_TIME_NOW,
+                                                  (int64_t)(_resolveTimeout * NSEC_PER_SEC)))) {
+            [self appendLog:@"resolve 超时"];
+            [self setStatus:entry granted:NO message:@"resolve 超时"];
+            return NO;
+        }
+
+        if (!wrapper) {
+            [self appendLog:[NSString stringWithFormat:@"resolve 没有返回 wrapper：%@",
+                             replyError.localizedDescription ?: @"未知错误"]];
+            [self setStatus:entry granted:NO message:@"resolve 失败"];
+            return NO;
+        }
+
+        NSString *resolved = nil;
+        NSData *scope = nil;
+        @try {
+            resolved = [[(id)wrapper valueForKey:@"url"] path];
+            scope = [(id)wrapper valueForKey:@"scope"];
+        } @catch (NSException *exception) {
+            [self appendLog:[NSString stringWithFormat:@"读取 wrapper 失败：%@", exception.reason]];
+            [self setStatus:entry granted:NO message:@"wrapper 异常"];
+            return NO;
+        }
+
+        int64_t handle = -1;
+        if (scope.length) {
+            NSMutableData *token = [scope mutableCopy];
+            uint8_t nul = 0;
+            [token appendBytes:&nul length:1];
+            handle = sandbox_extension_consume(token.bytes);
+        }
+
+        BOOL readable = access(target.fileSystemRepresentation, R_OK) == 0;
+        BOOL success = readable && handle >= 0;
+
+        if (handle < 0) {
+            [self appendLog:[NSString stringWithFormat:@"consume 失败（handle=%lld）", handle]];
+        }
+        [self appendLog:[NSString stringWithFormat:@"%@ 解析为 %@，可读=%d",
+                         target, resolved ?: @"?", readable]];
+
+        [self setStatus:entry
+                granted:success
+                message:success ? (handle >= 0 ? @"已授权" : @"可读但无句柄")
+                                 : @"未获得权限"];
+        return success;
+    }
+}
+
+- (NSInteger)grantAllRoots {
+    NSMutableArray *targets = [[HBEscape seedRoots] mutableCopy];
+    NSInteger granted = 0;
+
+    // Open the three first: that is what makes the rest of /private/var/mobile
+    // listable, so the second pass can find every directory hotd0g can reach.
+    for (NSString *path in targets) {
+        if ([self grantRoot:path]) granted++;
+    }
+    for (NSString *path in [HBEscape discoveredRoots]) {
+        if (![targets containsObject:path]) {
+            [targets addObject:path];
+            if ([self grantRoot:path]) granted++;
+        }
+    }
+
+    [self appendLog:[NSString stringWithFormat:@"授权完成：%ld/%lu 个根",
+                     (long)granted, (unsigned long)targets.count]];
+    return granted;
+}
+
+- (nullable NSString *)issueTokenForPath:(NSString *)rawPath {
+    NSString *path = HBNormalizePath(rawPath);
+
+    NSString *root = nil;
+    for (NSString *candidate in [HBEscape rootPaths]) {
+        if ([path isEqualToString:candidate] || [path hasPrefix:[candidate stringByAppendingString:@"/"]]) {
+            root = candidate;
+            break;
+        }
+    }
+    if (!root) {
+        [self appendLog:[NSString stringWithFormat:@"无法为 %@ 签发令牌：不在三个根内", path]];
+        return nil;
+    }
+    if (access(path.fileSystemRepresentation, R_OK) != 0) {
+        [self appendLog:[NSString stringWithFormat:@"%@ 当前不可读，先授权再签发", path]];
+        return nil;
+    }
+
+    char *token = sandbox_extension_issue_file(kHBExtensionClass.UTF8String,
+                                               path.fileSystemRepresentation, 0);
+    if (!token) {
+        [self appendLog:@"签发令牌失败"];
+        return nil;
+    }
+
+    NSString *result = @(token);
+    free(token);
+    return result;
+}
+
+#pragma mark Startup
+
+- (void)startAutomatic {
+    // Enabled by default; the switch only exists so the feature can be muted.
+    NSNumber *enabled = [NSUserDefaults.standardUserDefaults objectForKey:@"HBEnabled"];
+    if (enabled && !enabled.boolValue) {
+        [self appendLog:@"HotBox 逃逸已关闭（可在设置里重新打开）"];
+        return;
+    }
+
+    _carrier = [self storedCarrierBookmark];
+    if (!_carrier.length) {
+        [self appendLog:@"首次启动：等待选择载体文件夹"];
+        return;
+    }
+
+    [self appendLog:[NSString stringWithFormat:@"容器启动，载体 %@", self.carrierPath ?: @"?"]];
+    _resolveTimeout = kHBAutoResolveTimeout;
+    [self grantAllRoots];
+    _resolveTimeout = kHBResolveTimeout;
+}
+
+@end
