@@ -266,6 +266,21 @@ static const NSTimeInterval kHBAutoResolveTimeout = 2.5;
     return YES;
 }
 
+- (void)forgetAll {
+    [_lock lock];
+    [_status removeAllObjects];
+    [_order removeAllObjects];
+    [_lock unlock];
+
+    _carrier = nil;
+    [NSUserDefaults.standardUserDefaults removeObjectForKey:kHBCarrierDefaultsKey];
+    [NSUserDefaults.standardUserDefaults synchronize];
+
+    [self clearLog];
+    [self appendLog:@"记忆已清除：载体、根状态与日志"];
+    [[NSNotificationCenter defaultCenter] postNotificationName:@"HBEscapeDidChangeNotification" object:nil];
+}
+
 - (void)clearCarrier {
     _carrier = nil;
     [NSUserDefaults.standardUserDefaults removeObjectForKey:kHBCarrierDefaultsKey];
@@ -373,7 +388,9 @@ static NSArray<NSString *> *HBRelativeCandidatesForTarget(NSString *target) {
 
     NSMutableArray<NSString *> *out = [NSMutableArray array];
     NSInteger base = containers ? 4 : 5;
-    for (NSInteger depth = base; depth <= base + 1; depth++) {
+    NSInteger from = containers ? base : base - 1;
+    NSInteger to = containers ? base + 1 : base + 2;
+    for (NSInteger depth = from; depth <= to; depth++) {
         NSMutableString *dots = [NSMutableString string];
         for (NSInteger i = 0; i < depth; i++) [dots appendString:@"../"];
         [out addObject:[dots stringByAppendingString:suffix]];
