@@ -26,14 +26,14 @@ Verified on device, signed with a certificate whose profile is bound to one expl
 
 - **Only one app has to carry that App ID.** Point a single app's `PRODUCT_BUNDLE_IDENTIFIER` at the profile's App ID once; everything else signed with the same certificate keeps its own default bundle id and still installs and runs normally.
 - Wildcard profiles (SideStore / AltStore / Sideloadly / ESign) need no bundle-id change at all — `com.sociart.hotbox` signs and runs as-is.
-- The `siri` entitlement is not required for the chain; the probe reports it but does not depend on it.
+- No carrier folder is needed. The probe bookmarks its own sandbox root and forges from it, so the whole chain runs from a single tap.
 - What does matter: the XPC connection must survive `resume`. If the log shows `XPC 连接被中断` immediately, the signing tier is wrong, and nothing after step 1 will run.
 
 ## Using it
 
 1. Sign and install the probe.
-2. Pick a carrier: **选择文件夹** → any folder under **On My iPhone**. Only its bookmark bytes are read.
-3. Tap **跑一次链路**. Three stages light up; the log ends with `授权完成：N/N 个根`.
+2. Tap **跑一次链路**. No folder to pick: the probe bookmarks its own sandbox root and forges from that.
+3. Three stages light up; the log ends with `授权完成：N/N 个根`.
 4. Copy or share the log when you report a result.
 
 ### What it proves, and what it doesn't

@@ -26,14 +26,14 @@ com.apple.siri.VoiceShortcuts.xpc
 
 - **只需要一个 App 挂这个 App ID。** 把某一个 App 的 `PRODUCT_BUNDLE_IDENTIFIER` 指向 profile 的 App ID 一次即可；同一张证书签的其他 App 保持自己的默认 Bundle ID，照样安装、照样运行。
 - 通配 profile（SideStore / AltStore / Sideloadly / ESign）根本不用改 Bundle ID，`com.sociart.hotbox` 原样签装即可。
-- 链路不需要 `siri` entitlement；探针会显示它，但不依赖它。
+- 不需要载体文件夹：探针给自己的沙盒根做 bookmark 再伪造，所以整条链只需要点一下。
 - 真正要命的是 XPC 连接要活过 `resume`。日志里一上来就 `XPC 连接被中断`，说明签名档位不对，第一步之后什么都不会发生。
 
 ## 使用
 
 1. 签名安装探针。
-2. 点 **选择文件夹** → 选「我的 iPhone」下任意文件夹当载体。只读它的 bookmark 字节。
-3. 点 **跑一次链路**。三段指示依次点亮，日志以 `授权完成：N/N 个根` 结尾。
+2. 点 **跑一次链路**。不用选文件夹：探针给自己的沙盒根做 bookmark，再基于它伪造。
+3. 三段指示依次点亮，日志以 `授权完成：N/N 个根` 结尾。
 4. 报告问题时把日志复制或分享出来。
 
 ### 它能证明什么，不能证明什么
