@@ -67,6 +67,9 @@ final class ProbeModel: ObservableObject {
         banner = nil
         Haptics.tap()
         Task.detached(priority: .userInitiated) {
+            if !HBEscape.shared().hasCarrier {
+                _ = HBEscape.shared().adoptSelfCarrier()
+            }
             let n = HBEscape.shared().grantAllRoots()
             await MainActor.run {
                 self.busy = false
@@ -79,36 +82,6 @@ final class ProbeModel: ObservableObject {
                 }
             }
         }
-    }
-
-    func adopt(_ url: URL) {
-        let scoped = url.startAccessingSecurityScopedResource()
-        defer { if scoped { url.stopAccessingSecurityScopedResource() } }
-        do {
-            let bookmark = try url.bookmarkData(options: [],
-                                                includingResourceValuesForKeys: nil,
-                                                relativeTo: nil)
-            var error: NSString?
-            let ok = HBEscape.shared().storeCarrierBookmark(bookmark, error: &error)
-            pull()
-            if ok {
-                Haptics.ok()
-                banner = "载体：\(url.lastPathComponent)"
-                run()
-            } else {
-                Haptics.warn()
-                banner = (error as String?) ?? "这个文件夹不能当载体"
-            }
-        } catch {
-            Haptics.warn()
-            banner = error.localizedDescription
-        }
-    }
-
-    func clearCarrier() {
-        HBEscape.shared().clearCarrier()
-        pull()
-        Haptics.tap()
     }
 
     func makeToken() {
