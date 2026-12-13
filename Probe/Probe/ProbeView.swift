@@ -154,6 +154,32 @@ struct ProbeView: View {
                     }
                     .buttonStyle(PressStyle())
 
+                    HStack(spacing: 6) {
+                        Image(systemName: model.hasCarrier ? "checkmark.circle.fill" : "circle.dashed")
+                            .font(.system(size: 11))
+                            .foregroundStyle(model.hasCarrier ? ProbeTheme.pass : ProbeTheme.ash)
+                        Text(model.hasCarrier
+                             ? "载体已记住：\(shortPath(model.carrierPath))"
+                             : "还没选过载体，选一次以后会记住")
+                            .font(ProbeTheme.mono)
+                            .foregroundStyle(ProbeTheme.inkDim)
+                            .lineLimit(1)
+                            .truncationMode(.middle)
+                        Spacer(minLength: 0)
+                    }
+
+                    if let last = model.lastRun {
+                        HStack(spacing: 6) {
+                            Image(systemName: "clock.arrow.circlepath")
+                                .font(.system(size: 11))
+                                .foregroundStyle(ProbeTheme.ash)
+                            Text("上次检测：\(last)")
+                                .font(ProbeTheme.mono)
+                                .foregroundStyle(ProbeTheme.inkDim)
+                            Spacer(minLength: 0)
+                        }
+                    }
+
                     Button { model.run() } label: {
                         Text(model.running ? "跑链路中…" : "重新检测")
                             .font(.system(size: 15, weight: .bold))
@@ -167,6 +193,15 @@ struct ProbeView: View {
                 }
             }
         }
+    }
+
+    private func shortPath(_ path: String?) -> String {
+        guard let path else { return "?" }
+        let squeezed = path
+            .replacingOccurrences(of: "/private/var/mobile/Containers/Shared/AppGroup/", with: "AppGroup/")
+            .replacingOccurrences(of: "/private/var/mobile", with: "~")
+        if squeezed.count <= 46 { return squeezed }
+        return "…" + squeezed.suffix(44)
     }
 
     // MARK: steps
