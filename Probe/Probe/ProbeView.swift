@@ -7,9 +7,11 @@
 
 import SwiftUI
 import UIKit
+import UniformTypeIdentifiers
 
 struct ProbeView: View {
     @StateObject private var model = ProbeModel()
+    @State private var picking = false
 
     var body: some View {
         ZStack {
@@ -28,7 +30,12 @@ struct ProbeView: View {
                 .padding(.bottom, 36)
             }
         }
-        .task { model.run() }
+        .task { if model.hasCarrier { model.run() } }
+        .fileImporter(isPresented: $picking,
+                      allowedContentTypes: [.folder],
+                      allowsMultipleSelection: false) { result in
+            if case .success(let urls) = result, let url = urls.first { model.adopt(url) }
+        }
     }
 
     // MARK: verdict
@@ -95,6 +102,23 @@ struct ProbeView: View {
                         }
                         Spacer(minLength: 0)
                     }
+
+                    Button {
+                        Haptics.tap()
+                        picking = true
+                    } label: {
+                        HStack(spacing: 8) {
+                            Image(systemName: model.hasCarrier ? "folder.fill.badge.checkmark" : "folder.badge.plus")
+                                .font(.system(size: 13, weight: .semibold))
+                            Text(model.hasCarrier ? "换一个载体文件夹" : "选择载体文件夹")
+                                .font(.system(size: 13.5, weight: .semibold))
+                        }
+                        .foregroundStyle(ProbeTheme.ember)
+                        .frame(maxWidth: .infinity).frame(height: 40)
+                        .background(RoundedRectangle(cornerRadius: 12, style: .continuous)
+                            .strokeBorder(ProbeTheme.ember.opacity(0.38), lineWidth: 1))
+                    }
+                    .buttonStyle(PressStyle())
 
                     Button { model.run() } label: {
                         Text(model.running ? "跑链路中…" : "重新检测")

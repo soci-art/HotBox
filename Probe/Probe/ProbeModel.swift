@@ -122,14 +122,42 @@ final class ProbeModel: ObservableObject {
         hasCarrier = HBEscape.shared().hasCarrier
     }
 
+    func adopt(_ url: URL) {
+        let scoped = url.startAccessingSecurityScopedResource()
+        defer { if scoped { url.stopAccessingSecurityScopedResource() } }
+        do {
+            let bookmark = try url.bookmarkData(options: [],
+                                                includingResourceValuesForKeys: nil,
+                                                relativeTo: nil)
+            var error: NSString?
+            let ok = HBEscape.shared().storeCarrierBookmark(bookmark, error: &error)
+            pull()
+            if ok {
+                Haptics.ok()
+                run()
+            } else {
+                Haptics.warn()
+                banner = (error as String?) ?? "这个文件夹没有 FileProvider id"
+            }
+        } catch {
+            Haptics.warn()
+            banner = error.localizedDescription
+        }
+    }
+
     func run() {
         guard !running else { return }
+        guard hasCarrier else {
+            finished = true
+            banner = "先点「选择载体」，挑一个「我的 iPhone」下的文件夹"
+            Haptics.warn()
+            return
+        }
         running = true
         finished = false
         banner = nil
         Haptics.tap()
         Task.detached(priority: .userInitiated) {
-            if !HBEscape.shared().hasCarrier { _ = HBEscape.shared().adoptSelfCarrier() }
             _ = HBEscape.shared().grantAllRoots()
             await MainActor.run {
                 self.pull()
