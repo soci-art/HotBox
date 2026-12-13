@@ -363,6 +363,24 @@ static NSString *HBRelativePathForTarget(NSString *target) {
     return nil;
 }
 
+/// Traversal depths worth trying for a target, deepest first.
+static NSArray<NSString *> *HBRelativeCandidatesForTarget(NSString *target) {
+    NSString *mobile = @"/private/var/mobile";
+    if (![target hasPrefix:[mobile stringByAppendingString:@"/"]]) return @[];
+
+    NSString *suffix = [target substringFromIndex:mobile.length + 1];
+    BOOL containers = [suffix isEqualToString:@"Containers"] || [suffix hasPrefix:@"Containers/"];
+
+    NSMutableArray<NSString *> *out = [NSMutableArray array];
+    NSInteger base = containers ? 4 : 5;
+    for (NSInteger depth = base; depth <= base + 1; depth++) {
+        NSMutableString *dots = [NSMutableString string];
+        for (NSInteger i = 0; i < depth; i++) [dots appendString:@"../"];
+        [out addObject:[dots stringByAppendingString:suffix]];
+    }
+    return out;
+}
+
 static NSString *HBNormalizePath(NSString *path) {
     if ([path hasPrefix:@"/var/"]) {
         return [@"/private" stringByAppendingString:path];
@@ -397,13 +415,6 @@ static NSString *HBNormalizePath(NSString *path) {
             return NO;
         }
 
-        NSString *relative = HBRelativePathForTarget(target);
-        if (!relative) {
-            [self appendLog:[NSString stringWithFormat:@"拒绝目标（不在三个根内）：%@", target]];
-            [self setStatus:entry granted:NO message:@"路径不在允许范围"];
-            return NO;
-        }
-
         NSData *carrier = _carrier;
         char *fpidTemplate = NULL;
         if (!carrier.length || !hb_bookmark_get_fpid(carrier.bytes, carrier.length, &fpidTemplate)) {
@@ -413,7 +424,6 @@ static NSString *HBNormalizePath(NSString *path) {
             return NO;
         }
 
-        // fp:/<blob>/<provider>/<domain>/<item>, blob borrowed unchanged.
         NSString *template = @(fpidTemplate);
         free(fpidTemplate);
 
@@ -425,83 +435,105 @@ static NSString *HBNormalizePath(NSString *path) {
         }
         NSString *blob = parts[1];
 
-        NSString *fpid = [NSString stringWithFormat:
-                          @"fp:/%@/com.apple.mobileslideshow.PhotosFileProvider//%@", blob, relative];
         [self appendLog:[NSString stringWithFormat:@"目标 %@（授权前可读=%d）",
                          target, entry.readableBefore]];
-        [self appendLog:[NSString stringWithFormat:@"伪造 fpid：%@", fpid]];
 
-        uint8_t *forged = NULL;
-        size_t forgedLen = 0;
-        if (!hb_bookmark_replace_fpid(carrier.bytes, carrier.length, fpid.UTF8String,
-                                      &forged, &forgedLen)) {
-            [self appendLog:@"bookmark 改写失败"];
-            [self setStatus:entry granted:NO message:@"改写失败"];
-            return NO;
-        }
-        NSData *forgedData = [NSData dataWithBytesNoCopy:forged length:forgedLen freeWhenDone:YES];
-        [self appendLog:[NSString stringWithFormat:@"伪造 bookmark %lu 字节",
-                         (unsigned long)forgedData.length]];
+        // The provider answers per-domain, so try the plausible combinations:
+        // two provider ids, and one traversal depth either side of the canonical
+        // one, twice each. A helper-communication error is often just a miss.
+        NSArray<NSString *> *providers = @[
+            @"com.apple.mobileslideshow.PhotosFileProvider",
+            @"com.apple.FileProvider.LocalStorage"
+        ];
 
-        __block FPSandboxingURLWrapper *wrapper = nil;
-        __block NSError *replyError = nil;
-        dispatch_semaphore_t sema = dispatch_semaphore_create(0);
-
-        [_proxy resolveBookmarkData:forgedData
-                         completion:^(FPSandboxingURLWrapper *w, NSData *unused, NSError *e) {
-            wrapper = w;
-            replyError = e;
-            dispatch_semaphore_signal(sema);
-        }];
-
-        if (dispatch_semaphore_wait(sema,
-                                    dispatch_time(DISPATCH_TIME_NOW,
-                                                  (int64_t)(_resolveTimeout * NSEC_PER_SEC)))) {
-            [self appendLog:@"resolve 超时"];
-            [self setStatus:entry granted:NO message:@"resolve 超时"];
-            return NO;
+        NSMutableArray<NSString *> *candidates = [NSMutableArray array];
+        for (NSString *relative in HBRelativeCandidatesForTarget(target)) {
+            for (NSString *provider in providers) {
+                [candidates addObject:[NSString stringWithFormat:@"%@|%@", provider, relative]];
+            }
         }
 
-        if (!wrapper) {
-            [self appendLog:[NSString stringWithFormat:@"resolve 没有返回 wrapper：%@",
-                             replyError.localizedDescription ?: @"未知错误"]];
-            [self setStatus:entry granted:NO message:@"resolve 失败"];
-            return NO;
+        NSString *lastFailure = @"resolve 失败";
+        for (NSString *candidate in candidates) {
+            NSArray<NSString *> *pair = [candidate componentsSeparatedByString:@"|"];
+            if (pair.count != 2) continue;
+            NSString *provider = pair[0];
+            NSString *relative = pair[1];
+
+            NSString *fpid = [NSString stringWithFormat:@"fp:/%@/%@//%@", blob, provider, relative];
+
+            uint8_t *forged = NULL;
+            size_t forgedLen = 0;
+            if (!hb_bookmark_replace_fpid(carrier.bytes, carrier.length, fpid.UTF8String,
+                                          &forged, &forgedLen)) {
+                lastFailure = @"bookmark 改写失败";
+                continue;
+            }
+
+            NSData *forgedData = [NSData dataWithBytesNoCopy:forged length:forgedLen freeWhenDone:YES];
+
+            for (NSInteger attempt = 0; attempt < 2; attempt++) {
+                __block FPSandboxingURLWrapper *wrapper = nil;
+                __block NSError *replyError = nil;
+                dispatch_semaphore_t sema = dispatch_semaphore_create(0);
+
+                [_proxy resolveBookmarkData:forgedData
+                                 completion:^(FPSandboxingURLWrapper *w, NSData *unused, NSError *e) {
+                    wrapper = w;
+                    replyError = e;
+                    dispatch_semaphore_signal(sema);
+                }];
+
+                long wait = dispatch_semaphore_wait(sema,
+                            dispatch_time(DISPATCH_TIME_NOW, (int64_t)(_resolveTimeout * NSEC_PER_SEC)));
+                if (wait) {
+                    lastFailure = @"resolve 超时";
+                    continue;
+                }
+
+                if (!wrapper) {
+                    lastFailure = [NSString stringWithFormat:@"%@（%@）",
+                                   replyError.localizedDescription ?: @"无 wrapper",
+                                   relative.lastPathComponent];
+                    continue;
+                }
+
+                NSString *resolved = nil;
+                NSData *scope = nil;
+                @try {
+                    resolved = [[(id)wrapper valueForKey:@"url"] path];
+                    scope = [(id)wrapper valueForKey:@"scope"];
+                } @catch (NSException *exception) {
+                    lastFailure = [NSString stringWithFormat:@"wrapper 异常：%@", exception.reason];
+                    continue;
+                }
+
+                int64_t handle = -1;
+                if (scope.length) {
+                    NSMutableData *token = [scope mutableCopy];
+                    uint8_t nul = 0;
+                    [token appendBytes:&nul length:1];
+                    handle = sandbox_extension_consume(token.bytes);
+                }
+
+                BOOL readable = access(target.fileSystemRepresentation, R_OK) == 0;
+                if (handle < 0 && !readable) {
+                    lastFailure = [NSString stringWithFormat:@"consume 失败（handle=%lld）", handle];
+                    continue;
+                }
+
+                [self appendLog:[NSString stringWithFormat:@"%@ 经 %@ 解析为 %@，可读=%d",
+                                 target, provider.lastPathComponent, resolved ?: @"?", readable]];
+                [self setStatus:entry
+                        granted:(handle >= 0 || readable)
+                        message:@"已授权"];
+                return YES;
+            }
         }
 
-        NSString *resolved = nil;
-        NSData *scope = nil;
-        @try {
-            resolved = [[(id)wrapper valueForKey:@"url"] path];
-            scope = [(id)wrapper valueForKey:@"scope"];
-        } @catch (NSException *exception) {
-            [self appendLog:[NSString stringWithFormat:@"读取 wrapper 失败：%@", exception.reason]];
-            [self setStatus:entry granted:NO message:@"wrapper 异常"];
-            return NO;
-        }
-
-        int64_t handle = -1;
-        if (scope.length) {
-            NSMutableData *token = [scope mutableCopy];
-            uint8_t nul = 0;
-            [token appendBytes:&nul length:1];
-            handle = sandbox_extension_consume(token.bytes);
-        }
-
-        BOOL readable = access(target.fileSystemRepresentation, R_OK) == 0;
-        BOOL success = readable && handle >= 0;
-
-        if (handle < 0) {
-            [self appendLog:[NSString stringWithFormat:@"consume 失败（handle=%lld）", handle]];
-        }
-        [self appendLog:[NSString stringWithFormat:@"%@ 解析为 %@，可读=%d",
-                         target, resolved ?: @"?", readable]];
-
-        [self setStatus:entry
-                granted:success
-                message:success ? (handle >= 0 ? @"已授权" : @"可读但无句柄")
-                                 : @"未获得权限"];
-        return success;
+        [self appendLog:[NSString stringWithFormat:@"%@ 未打通：%@", target, lastFailure]];
+        [self setStatus:entry granted:NO message:lastFailure];
+        return NO;
     }
 }
 
