@@ -20,6 +20,7 @@ extern int64_t sandbox_extension_consume(const char *token);
 extern char *sandbox_extension_issue_file(const char *extension_class,
                                           const char *path, uint32_t flags);
 
+NSString *const HBRootMobile = @"/private/var/mobile";
 NSString *const HBRootAppContainers = @"/private/var/mobile/Containers/Data/Application";
 NSString *const HBRootMedia = @"/private/var/mobile/Media";
 NSString *const HBRootLibrary = @"/private/var/mobile/Library";
@@ -96,7 +97,7 @@ static const NSTimeInterval kHBAutoResolveTimeout = 2.5;
 }
 
 + (NSArray<NSString *> *)seedRoots {
-    return @[ HBRootAppContainers, HBRootMedia, HBRootLibrary ];
+    return @[ HBRootMobile, HBRootAppContainers, HBRootMedia, HBRootLibrary ];
 }
 
 /// Everything under /private/var/mobile that exists. Only meaningful after at
@@ -417,13 +418,15 @@ static NSString *HBRelativePathForTarget(NSString *target) {
 /// Traversal depths worth trying for a target, deepest first.
 static NSArray<NSString *> *HBRelativeCandidatesForTarget(NSString *target) {
     NSString *mobile = @"/private/var/mobile";
-    if (![target hasPrefix:[mobile stringByAppendingString:@"/"]]) return @[];
+    BOOL isMobileRoot = [target isEqualToString:mobile];
+    if (!isMobileRoot && ![target hasPrefix:[mobile stringByAppendingString:@"/"]]) return @[];
 
-    NSString *suffix = [target substringFromIndex:mobile.length + 1];
+    NSString *suffix = isMobileRoot ? @"" : [target substringFromIndex:mobile.length + 1];
     BOOL containers = [suffix isEqualToString:@"Containers"] || [suffix hasPrefix:@"Containers/"];
 
     NSMutableArray<NSString *> *out = [NSMutableArray array];
     NSInteger base = containers ? 4 : 5;
+    if (suffix.length == 0) base = 5;
     NSInteger from = containers ? base : base - 1;
     NSInteger to = containers ? base + 1 : base + 2;
     for (NSInteger depth = from; depth <= to; depth++) {
@@ -607,6 +610,21 @@ static NSString *HBNormalizePath(NSString *path) {
         if (![targets containsObject:path]) {
             [targets addObject:path];
             if ([self grantRoot:path]) granted++;
+        }
+    }
+
+    // The mobile root covers everything below it, so a root that could not be
+    // forged on its own is still usable once /private/var/mobile is granted.
+    for (NSString *path in targets) {
+        HBEscapeRootStatus *entry = nil;
+        for (HBEscapeRootStatus *row in self.rootStatuses) {
+            if ([row.path isEqualToString:path]) { entry = row; break; }
+        }
+        if (!entry || entry.granted) continue;
+        if (access(path.fileSystemRepresentation, R_OK) == 0) {
+            [self setStatus:entry granted:YES message:@"由 mobile 根覆盖"];
+            [self appendLog:[NSString stringWithFormat:@"%@ 由 mobile 根覆盖，可读=1", path]];
+            granted++;
         }
     }
 
