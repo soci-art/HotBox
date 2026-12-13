@@ -22,6 +22,7 @@ jobs:
             -sdk iphoneos -arch arm64 -configuration Release \
             -archivePath archive \
             CODE_SIGNING_ALLOWED=NO CODE_SIGNING_REQUIRED=NO \
+            MARKETING_VERSION=0.0.2 CURRENT_PROJECT_VERSION=2 \
             INFOPLIST_FILE=Probe/Info.plist \
             SWIFT_OBJC_BRIDGING_HEADER=Probe/Bridging.h > /tmp/build.log 2>&1
           status=$?
