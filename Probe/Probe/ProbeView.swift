@@ -57,12 +57,6 @@ struct ProbeView: View {
                 Text("HotBox")
                     .font(.system(size: 30, weight: .bold, design: .rounded))
                     .foregroundStyle(ProbeTheme.ink)
-                Text("探针")
-                    .font(.system(size: 11, weight: .semibold))
-                    .tracking(3)
-                    .foregroundStyle(ProbeTheme.ember)
-                    .padding(.horizontal, 8).padding(.vertical, 3)
-                    .background(Capsule().fill(ProbeTheme.ember.opacity(0.13)))
                 Spacer()
                 Button {
                     UIPasteboard.general.string = model.logText
