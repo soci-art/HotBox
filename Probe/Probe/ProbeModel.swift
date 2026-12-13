@@ -56,7 +56,20 @@ final class ProbeModel: ObservableObject {
     deinit { if let observer { NotificationCenter.default.removeObserver(observer) } }
 
     var granted: Int { rows.filter(\.granted).count }
-    var passed: Bool { finished && granted > 0 }
+    var allHot: Bool { finished && !rows.isEmpty && granted == rows.count }
+    var partial: Bool { finished && granted > 0 && !allHot }
+    var passed: Bool { allHot }
+
+    var failedRoots: [String] {
+        rows.filter { !$0.granted }.map { shortName($0.path) }
+    }
+
+    var stateLabel: String {
+        if running { return "检测中…" }
+        if allHot { return "链路通" }
+        if partial { return "部分通" }
+        return "链路不通"
+    }
     var logText: String { log.joined(separator: "\n") }
 
     /// Writes the current log to a temp file so it can leave the app through
@@ -85,12 +98,13 @@ final class ProbeModel: ObservableObject {
     var headline: String {
         if running { return "正在连接 VoiceShortcuts、伪造 bookmark、领取沙盒扩展" }
         if !finished { return "还没跑过" }
-        if granted > 0 { return "本机这套签名下，hotd0g 可用，已点亮 \(granted) 个根" }
+        if allHot { return "本机这套签名下全通：\(granted) 个根都能读写，其他 hotd0g App 可用" }
+        if partial { return "只点亮 \(granted)/\(total) 个根，剩下的被 FileProvider 拒绝" }
         return "本机这套签名下，链路断在下面某一步"
     }
 
     var failureDetail: String? {
-        guard finished, granted == 0 else { return nil }
+        guard finished, granted < rows.count else { return nil }
         return log.suffix(14).joined(separator: "\n")
     }
 
