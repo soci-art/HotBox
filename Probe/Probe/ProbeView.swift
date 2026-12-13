@@ -151,6 +151,7 @@ struct ProbeView: View {
                         .frame(maxWidth: .infinity).frame(height: 40)
                         .background(RoundedRectangle(cornerRadius: 12, style: .continuous)
                             .strokeBorder(ProbeTheme.ember.opacity(0.38), lineWidth: 1))
+                        .contentShape(RoundedRectangle(cornerRadius: 12, style: .continuous))
                     }
                     .buttonStyle(PressStyle())
 
@@ -187,6 +188,7 @@ struct ProbeView: View {
                             .frame(maxWidth: .infinity).frame(height: 46)
                             .background(RoundedRectangle(cornerRadius: 14, style: .continuous)
                                 .fill(model.running ? AnyShapeStyle(ProbeTheme.raised) : AnyShapeStyle(ProbeTheme.emberGradient)))
+                        .contentShape(RoundedRectangle(cornerRadius: 14, style: .continuous))
                     }
                     .buttonStyle(PressStyle())
                     .disabled(model.running)
