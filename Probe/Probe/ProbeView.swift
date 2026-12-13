@@ -90,7 +90,7 @@ struct ProbeView: View {
                     Image(systemName: model.passed ? "checkmark.seal.fill" : "exclamationmark.triangle.fill")
                         .font(.system(size: 18, weight: .bold))
                     Text(model.passed
-                         ? "链路通 · \(model.granted) 个根已授权，其他 hotd0g App 可用"
+                         ? "链路通 · 应用容器与相册媒体已授权，其他 hotd0g App 可用"
                          : "部分通 · 只点亮 \(model.granted)/\(model.total) 个根：\(model.failedRoots.joined(separator: "、")) 被拒")
                         .font(.system(size: 13.5, weight: .bold))
                         .fixedSize(horizontal: false, vertical: true)
@@ -169,16 +169,25 @@ struct ProbeView: View {
                         Spacer(minLength: 0)
                     }
 
-                    if let last = model.lastRun {
-                        HStack(spacing: 6) {
-                            Image(systemName: "clock.arrow.circlepath")
-                                .font(.system(size: 11))
-                                .foregroundStyle(ProbeTheme.ash)
-                            Text("上次检测：\(last)")
-                                .font(ProbeTheme.mono)
-                                .foregroundStyle(ProbeTheme.inkDim)
-                            Spacer(minLength: 0)
+                    HStack(spacing: 6) {
+                        Image(systemName: "clock.arrow.circlepath")
+                            .font(.system(size: 11))
+                            .foregroundStyle(ProbeTheme.ash)
+                        Text(model.lastRun.map { "上次检测：\($0)" } ?? "还没检测过")
+                            .font(ProbeTheme.mono)
+                            .foregroundStyle(ProbeTheme.inkDim)
+                        Spacer(minLength: 8)
+                        Button {
+                            model.clearMemory()
+                        } label: {
+                            Text("清除记忆")
+                                .font(.system(size: 11.5, weight: .semibold))
+                                .foregroundStyle(ProbeTheme.ember)
+                                .padding(.horizontal, 10).padding(.vertical, 5)
+                                .background(Capsule().fill(ProbeTheme.ember.opacity(0.12)))
+                                .contentShape(Capsule())
                         }
+                        .buttonStyle(PressStyle())
                     }
 
                     Button { model.run() } label: {
