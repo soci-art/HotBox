@@ -66,7 +66,21 @@ final class ProbeModel: ObservableObject {
         if path.hasSuffix("/Library") { return "系统资料库" }
         return (path as NSString).lastPathComponent
     }
-    var allHot: Bool { finished && !rows.isEmpty && granted == rows.count }
+    /// The two roots that matter for every hotd0g app: the app container tree
+    /// and Media. Library is protected on modern builds and is treated as a
+    /// bonus, not a requirement.
+    var essentialRows: [HBEscapeRootStatus] {
+        rows.filter {
+            $0.path.hasSuffix("Containers/Data/Application") || $0.path.hasSuffix("/Media")
+        }
+    }
+    var essentialGranted: Int { essentialRows.filter(\.granted).count }
+    var essentialTotal: Int { max(essentialRows.count, 1) }
+    var unusedLibrary: Bool {
+        rows.contains { $0.path.hasSuffix("/Library") && !$0.granted }
+    }
+
+    var allHot: Bool { finished && !essentialRows.isEmpty && essentialGranted == essentialRows.count }
     var partial: Bool { finished && granted > 0 && !allHot }
     var passed: Bool { allHot }
 
@@ -108,7 +122,10 @@ final class ProbeModel: ObservableObject {
     var headline: String {
         if running { return "正在连接 VoiceShortcuts、伪造 bookmark、领取沙盒扩展" }
         if !finished { return "还没跑过" }
-        if allHot { return "本机这套签名下全通：\(granted) 个根都能读写，其他 hotd0g App 可用" }
+        if allHot {
+            let extra = unusedLibrary ? "（系统资料库被系统保护，不影响使用）" : ""
+            return "本机这套签名下全通：应用容器与相册媒体都能读写，其他 hotd0g App 可用\(extra)"
+        }
         if partial { return "只点亮 \(granted)/\(total) 个根，剩下的被 FileProvider 拒绝" }
         return "本机这套签名下，链路断在下面某一步"
     }
@@ -190,6 +207,17 @@ final class ProbeModel: ObservableObject {
             Haptics.warn()
             banner = error.localizedDescription
         }
+    }
+
+    func clearMemory() {
+        HBEscape.shared().forgetAll()
+        UserDefaults.standard.removeObject(forKey: Self.lastRunKey)
+        finished = false
+        running = false
+        banner = "已清除记住的载体、上次结果和日志"
+        lastRun = nil
+        pull()
+        Haptics.warn()
     }
 
     func run() {
