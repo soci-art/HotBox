@@ -62,6 +62,7 @@ final class ProbeModel: ObservableObject {
     var total: Int { rows.count }
 
     func shortName(_ path: String) -> String {
+        if path == "/private/var/mobile" { return "mobile 根" }
         if path.hasSuffix("Containers/Data/Application") { return "应用容器" }
         if path.hasSuffix("/Media") { return "相册媒体" }
         if path.hasSuffix("/Library") { return "系统资料库" }
@@ -70,18 +71,13 @@ final class ProbeModel: ObservableObject {
     /// The two roots that matter for every hotd0g app: the app container tree
     /// and Media. Library is protected on modern builds and is treated as a
     /// bonus, not a requirement.
-    var essentialRows: [HBEscapeRootStatus] {
-        rows.filter {
-            $0.path.hasSuffix("Containers/Data/Application") || $0.path.hasSuffix("/Media")
-        }
-    }
-    var essentialGranted: Int { essentialRows.filter(\.granted).count }
-    var essentialTotal: Int { max(essentialRows.count, 1) }
-    var unusedLibrary: Bool {
-        rows.contains { $0.path.hasSuffix("/Library") && !$0.granted }
-    }
+    /// Every root the probe reports, mobile first. Success means all of them.
+    var essentialRows: [HBEscapeRootStatus] { rows }
+    var essentialGranted: Int { granted }
+    var essentialTotal: Int { max(rows.count, 1) }
+    var unusedLibrary: Bool { false }
 
-    var allHot: Bool { finished && !essentialRows.isEmpty && essentialGranted == essentialRows.count }
+    var allHot: Bool { finished && !rows.isEmpty && granted == rows.count }
     var partial: Bool { finished && granted > 0 && !allHot }
     var passed: Bool { allHot }
 
@@ -122,13 +118,15 @@ final class ProbeModel: ObservableObject {
 
     var headline: String {
         if running { return "正在连接 VoiceShortcuts、伪造 bookmark、领取沙盒扩展" }
-        if restoring { return "已记住载体，正在恢复授权…" }
+        if restoring {
+            if let last = lastRun { return "已记住载体与上次结果（\(last)），正在恢复授权…" }
+            return "已记住载体，正在恢复授权…"
+        }
         if !finished { return hasCarrier ? "已记住载体，等待检测" : "还没跑过" }
         if allHot {
-            let extra = unusedLibrary ? "（系统资料库被系统保护，不影响使用）" : ""
-            return "本机这套签名下全通：应用容器与相册媒体都能读写，其他 hotd0g App 可用\(extra)"
+            return "本机这套签名下全通：\(granted) 个根都能读写，其他 hotd0g App 可用"
         }
-        if partial { return "只点亮 \(granted)/\(total) 个根，剩下的被 FileProvider 拒绝" }
+        if partial { return "只点亮 \(granted)/\(total) 个根：\(failedRoots.joined(separator: "、"))" }
         return "本机这套签名下，链路断在下面某一步"
     }
 
