@@ -50,9 +50,24 @@ enum ProbeTheme {
             ? UIColor(red: 0.66, green: 0.63, blue: 0.59, alpha: 1)
             : UIColor(red: 0.41, green: 0.376, blue: 0.337, alpha: 1)
     })
+    static let pass = Color(uiColor: UIColor { t in
+        t.userInterfaceStyle == .dark
+            ? UIColor(red: 0.30, green: 0.92, blue: 0.56, alpha: 1)
+            : UIColor(red: 0.04, green: 0.60, blue: 0.32, alpha: 1)
+    })
+    static let passDeep = Color(uiColor: UIColor { t in
+        t.userInterfaceStyle == .dark
+            ? UIColor(red: 0.10, green: 0.55, blue: 0.32, alpha: 1)
+            : UIColor(red: 0.02, green: 0.42, blue: 0.22, alpha: 1)
+    })
+
     static let ash = Color(uiColor: UIColor { t in
         t.userInterfaceStyle == .dark ? UIColor(white: 0.46, alpha: 1) : UIColor(white: 0.52, alpha: 1)
     })
+
+    static var passGradient: LinearGradient {
+        LinearGradient(colors: [pass, passDeep], startPoint: .topLeading, endPoint: .bottomTrailing)
+    }
 
     static var emberGradient: LinearGradient {
         LinearGradient(colors: [emberHot, ember], startPoint: .topLeading, endPoint: .bottomTrailing)

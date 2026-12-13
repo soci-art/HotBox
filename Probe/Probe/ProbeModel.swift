@@ -22,7 +22,7 @@ struct ProbeStep {
         }
         var tint: Color {
             switch self {
-            case .pass: return ProbeTheme.ember
+            case .pass: return ProbeTheme.pass
             case .fail: return ProbeTheme.ink
             case .skip: return ProbeTheme.ash
             case .running: return ProbeTheme.ash
