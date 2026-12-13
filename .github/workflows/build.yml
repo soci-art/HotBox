@@ -21,7 +21,9 @@ jobs:
             -scheme HotBox \
             -sdk iphoneos -arch arm64 -configuration Release \
             -archivePath archive \
-            CODE_SIGNING_ALLOWED=NO CODE_SIGNING_REQUIRED=NO > /tmp/build.log 2>&1
+            CODE_SIGNING_ALLOWED=NO CODE_SIGNING_REQUIRED=NO \
+            INFOPLIST_FILE=Probe/Info.plist \
+            SWIFT_OBJC_BRIDGING_HEADER=Probe/Bridging.h > /tmp/build.log 2>&1
           status=$?
           if [ $status -ne 0 ]; then
             echo "---- diagnostics ----"
