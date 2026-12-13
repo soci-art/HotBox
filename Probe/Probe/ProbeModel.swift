@@ -41,6 +41,7 @@ final class ProbeModel: ObservableObject {
     @Published private(set) var hasCarrier = false
     @Published private(set) var carrierPath: String?
     @Published private(set) var lastRun: String?
+    @Published private(set) var restoring = false
     @Published private(set) var running = false
     @Published private(set) var finished = false
     @Published var banner: String?
@@ -121,7 +122,8 @@ final class ProbeModel: ObservableObject {
 
     var headline: String {
         if running { return "正在连接 VoiceShortcuts、伪造 bookmark、领取沙盒扩展" }
-        if !finished { return "还没跑过" }
+        if restoring { return "已记住载体，正在恢复授权…" }
+        if !finished { return hasCarrier ? "已记住载体，等待检测" : "还没跑过" }
         if allHot {
             let extra = unusedLibrary ? "（系统资料库被系统保护，不影响使用）" : ""
             return "本机这套签名下全通：应用容器与相册媒体都能读写，其他 hotd0g App 可用\(extra)"
@@ -220,6 +222,14 @@ final class ProbeModel: ObservableObject {
         Haptics.warn()
     }
 
+    /// Re-grants silently after a relaunch: the sandbox extension never
+    /// survives process death, but the carrier and the verdict do.
+    func restoreIfPossible() {
+        guard hasCarrier, !running, !finished else { return }
+        restoring = true
+        run()
+    }
+
     func run() {
         guard !running else { return }
         guard hasCarrier else {
@@ -237,6 +247,7 @@ final class ProbeModel: ObservableObject {
             await MainActor.run {
                 self.pull()
                 self.running = false
+                self.restoring = false
                 self.finished = true
                 self.saveLastRun()
                 if self.granted > 0 { Haptics.ok() } else { Haptics.warn() }
