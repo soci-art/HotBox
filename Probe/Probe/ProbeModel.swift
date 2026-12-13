@@ -71,18 +71,26 @@ final class ProbeModel: ObservableObject {
     /// The two roots that matter for every hotd0g app: the app container tree
     /// and Media. Library is protected on modern builds and is treated as a
     /// bonus, not a requirement.
-    /// Every root the probe reports, mobile first. Success means all of them.
-    var essentialRows: [HBEscapeRootStatus] { rows }
-    var essentialGranted: Int { granted }
-    var essentialTotal: Int { max(rows.count, 1) }
-    var unusedLibrary: Bool { false }
+    /// Containers and Media are what every hotd0g app needs. Library is data
+    /// protected on modern builds: the provider refuses to resolve it, so it is
+    /// reported but never decides the verdict.
+    var essentialRows: [HBEscapeRootStatus] {
+        rows.filter {
+            $0.path.hasSuffix("Containers/Data/Application") || $0.path.hasSuffix("/Media")
+        }
+    }
+    var essentialGranted: Int { essentialRows.filter(\.granted).count }
+    var essentialTotal: Int { max(essentialRows.count, 1) }
+    var libraryBlocked: Bool {
+        rows.contains { $0.path.hasSuffix("/Library") && !$0.granted }
+    }
 
-    var allHot: Bool { finished && !rows.isEmpty && granted == rows.count }
+    var allHot: Bool { finished && !essentialRows.isEmpty && essentialGranted == essentialRows.count }
     var partial: Bool { finished && granted > 0 && !allHot }
     var passed: Bool { allHot }
 
     var failedRoots: [String] {
-        rows.filter { !$0.granted }.map { shortName($0.path) }
+        essentialRows.filter { !$0.granted }.map { shortName($0.path) }
     }
 
     var stateLabel: String {
@@ -124,9 +132,10 @@ final class ProbeModel: ObservableObject {
         }
         if !finished { return hasCarrier ? "已记住载体，等待检测" : "还没跑过" }
         if allHot {
-            return "本机这套签名下全通：\(granted) 个根都能读写，其他 hotd0g App 可用"
+            let note = libraryBlocked ? "（系统资料库受数据保护，伪造不了，不影响使用）" : ""
+            return "本机这套签名下全通：应用容器与相册媒体都能读写，其他 hotd0g App 可用\(note)"
         }
-        if partial { return "只点亮 \(granted)/\(total) 个根：\(failedRoots.joined(separator: "、"))" }
+        if partial { return "应用容器或相册媒体没点亮：\(failedRoots.joined(separator: "、"))" }
         return "本机这套签名下，链路断在下面某一步"
     }
 
