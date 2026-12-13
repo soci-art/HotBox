@@ -39,6 +39,8 @@ final class ProbeModel: ObservableObject {
     @Published private(set) var log: [String] = []
     @Published private(set) var connected = false
     @Published private(set) var hasCarrier = false
+    @Published private(set) var carrierPath: String?
+    @Published private(set) var lastRun: String?
     @Published private(set) var running = false
     @Published private(set) var finished = false
     @Published var banner: String?
@@ -134,6 +136,29 @@ final class ProbeModel: ObservableObject {
         log = HBEscape.shared().logLines
         connected = HBEscape.shared().isConnected
         hasCarrier = HBEscape.shared().hasCarrier
+        carrierPath = HBEscape.shared().carrierPath
+        lastRun = Self.loadLastRun()
+    }
+
+    // MARK: remembered state
+
+    private static let lastRunKey = "HBLastRunSummary"
+
+    private static func loadLastRun() -> String? {
+        guard let raw = UserDefaults.standard.dictionary(forKey: lastRunKey),
+              let date = raw["date"] as? Date,
+              let granted = raw["granted"] as? Int,
+              let total = raw["total"] as? Int else { return nil }
+        let f = DateFormatter()
+        f.dateFormat = "MM-dd HH:mm"
+        let verdict = granted == total ? "全通" : (granted > 0 ? "部分通" : "不通")
+        return "\(f.string(from: date)) · \(verdict) \(granted)/\(total)"
+    }
+
+    private func saveLastRun() {
+        UserDefaults.standard.set(["date": Date(), "granted": granted, "total": rows.count],
+                                  forKey: Self.lastRunKey)
+        lastRun = Self.loadLastRun()
     }
 
     func adopt(_ url: URL) {
@@ -177,6 +202,7 @@ final class ProbeModel: ObservableObject {
                 self.pull()
                 self.running = false
                 self.finished = true
+                self.saveLastRun()
                 if self.granted > 0 { Haptics.ok() } else { Haptics.warn() }
             }
         }
