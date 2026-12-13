@@ -49,6 +49,12 @@ struct ProbeView: View {
         }
     }
 
+    private var verdictColor: Color {
+        if model.passed { return ProbeTheme.pass }
+        if model.partial { return ProbeTheme.ember }
+        return ProbeTheme.ink
+    }
+
     // MARK: verdict
 
     private var verdict: some View {
@@ -79,11 +85,13 @@ struct ProbeView: View {
                 }
             }
 
-            if model.passed {
+            if model.passed || model.partial {
                 HStack(spacing: 10) {
-                    Image(systemName: "checkmark.seal.fill")
+                    Image(systemName: model.passed ? "checkmark.seal.fill" : "exclamationmark.triangle.fill")
                         .font(.system(size: 18, weight: .bold))
-                    Text("链路通 · \(model.granted) 个根已授权，其他 hotd0g App 可用")
+                    Text(model.passed
+                         ? "链路通 · \(model.granted) 个根已授权，其他 hotd0g App 可用"
+                         : "部分通 · 只点亮 \(model.granted)/\(model.total) 个根：\(model.failedRoots.joined(separator: "、")) 被拒")
                         .font(.system(size: 13.5, weight: .bold))
                         .fixedSize(horizontal: false, vertical: true)
                     Spacer(minLength: 0)
@@ -91,8 +99,9 @@ struct ProbeView: View {
                 .foregroundStyle(.black)
                 .padding(.horizontal, 16).padding(.vertical, 13)
                 .frame(maxWidth: .infinity, alignment: .leading)
-                .background(RoundedRectangle(cornerRadius: 16, style: .continuous).fill(ProbeTheme.passGradient))
-                .shadow(color: ProbeTheme.pass.opacity(0.45), radius: 18, y: 8)
+                .background(RoundedRectangle(cornerRadius: 16, style: .continuous)
+                    .fill(model.passed ? AnyShapeStyle(ProbeTheme.passGradient) : AnyShapeStyle(ProbeTheme.emberGradient)))
+                .shadow(color: (model.passed ? ProbeTheme.pass : ProbeTheme.ember).opacity(0.45), radius: 18, y: 8)
                 .transition(.scale(scale: 0.96).combined(with: .opacity))
             }
 
@@ -102,23 +111,24 @@ struct ProbeView: View {
                         ZStack {
                             Circle()
                                 .fill(model.running ? ProbeTheme.ash.opacity(0.25)
-                                      : (model.passed ? ProbeTheme.pass.opacity(0.22) : ProbeTheme.raised))
+                                      : (model.passed ? ProbeTheme.pass.opacity(0.22)
+                                         : (model.partial ? ProbeTheme.ember.opacity(0.18) : ProbeTheme.raised)))
                                 .frame(width: model.passed ? 62 : 46, height: model.passed ? 62 : 46)
-                                .overlay(Circle().strokeBorder(ProbeTheme.pass.opacity(model.passed ? 0.55 : 0), lineWidth: 2))
+                                .overlay(Circle().strokeBorder(verdictColor.opacity(model.passed || model.partial ? 0.5 : 0), lineWidth: 2))
                             if model.running {
                                 ProgressView().tint(ProbeTheme.ember)
                             } else {
-                                Image(systemName: model.passed ? "checkmark" : "bolt.slash.fill")
-                                    .font(.system(size: model.passed ? 28 : 20, weight: .heavy))
-                                    .foregroundStyle(model.passed ? ProbeTheme.pass : ProbeTheme.inkDim)
+                                Image(systemName: model.passed ? "checkmark"
+                                      : (model.partial ? "exclamationmark" : "bolt.slash.fill"))
+                                    .font(.system(size: model.passed ? 28 : 22, weight: .heavy))
+                                    .foregroundStyle(model.running ? ProbeTheme.inkDim : verdictColor)
                             }
                         }
                         VStack(alignment: .leading, spacing: 2) {
-                            Text(model.running ? "检测中…" : (model.passed ? "链路通" : "链路不通"))
-                                .font(.system(size: model.passed ? 38 : 26, weight: .heavy, design: .rounded))
-                                .foregroundStyle(model.running ? ProbeTheme.inkDim
-                                                 : (model.passed ? ProbeTheme.pass : ProbeTheme.ink))
-                                .shadow(color: ProbeTheme.pass.opacity(model.passed ? 0.45 : 0), radius: 12)
+                            Text(model.stateLabel)
+                                .font(.system(size: model.passed ? 38 : 30, weight: .heavy, design: .rounded))
+                                .foregroundStyle(model.running ? ProbeTheme.inkDim : verdictColor)
+                                .shadow(color: verdictColor.opacity(model.passed ? 0.45 : 0), radius: 12)
                             Text(model.headline)
                                 .font(.system(size: 12.5))
                                 .foregroundStyle(ProbeTheme.inkDim)
