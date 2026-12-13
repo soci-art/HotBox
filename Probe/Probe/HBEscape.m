@@ -2,7 +2,7 @@
 //  HBEscape.m
 //  HotBox
 //
-//  Port of blobswap's blob_swap.m (rooootdev, GPL-3.0) adapted to run inside
+//  Probe port of the hotd0g chain (lostfnm), adapted to run inside
 //  the container process, with the Library root added and with a state model
 //  the SwiftUI layer can observe.
 //
@@ -284,20 +284,68 @@ static const NSTimeInterval kHBAutoResolveTimeout = 2.5;
 
         if (!_carrier.length) {
             _carrier = [self storedCarrierBookmark];
-    if (!_carrier.length) {
-        [self appendLog:@"没有载体，改用自带 bookmark"];
-        [self adoptSelfCarrier];
-    }
+        }
+        if (!_carrier.length) {
+            [self appendLog:@"没有现成 bookmark，改用沙盒根自带的"];
+            [self adoptSelfCarrier];
+        }
 
-    [self appendLog:[NSString stringWithFormat:@"容器启动，载体 %@", self.carrierPath ?: @"自带"]];
-    _resolveTimeout = kHBAutoResolveTimeout;
-    [self grantAllRoots];
-    _resolveTimeout = kHBResolveTimeout;
+        dlopen("/System/Library/PrivateFrameworks/VoiceShortcuts.framework/VoiceShortcuts",
+               RTLD_NOW);
+
+        Protocol *protocol = NSProtocolFromString(@"VCVoiceShortcutManagerXPCInterface");
+        if (!protocol) {
+            [self appendLog:@"VoiceShortcuts 协议不可用（系统版本问题）"];
+            return NO;
+        }
+
+        SEL initWithMachService = NSSelectorFromString(@"initWithMachServiceName:options:");
+        if (![NSXPCConnection instancesRespondToSelector:initWithMachService]) {
+            [self appendLog:@"NSXPCConnection 不接受 mach service（签名档位问题）"];
+            return NO;
+        }
+
+#pragma clang diagnostic push
+#pragma clang diagnostic ignored "-Warc-performSelector-leaks"
+        _connection = [[NSXPCConnection alloc] performSelector:initWithMachService
+                                                    withObject:@"com.apple.siri.VoiceShortcuts.xpc"
+                                                    withObject:nil];
+#pragma clang diagnostic pop
+
+        if (!_connection) {
+            [self appendLog:@"无法创建 XPC 连接"];
+            return NO;
+        }
+
+        __weak typeof(self) weakSelf = self;
+        _connection.remoteObjectInterface = [NSXPCInterface interfaceWithProtocol:protocol];
+        _connection.invalidationHandler = ^{
+            [weakSelf appendLog:@"XPC 连接已失效"];
+        };
+        _connection.interruptionHandler = ^{
+            [weakSelf appendLog:@"XPC 连接被中断（通常是签名档位不对）"];
+        };
+
+        [_connection resume];
+
+        _proxy = [_connection remoteObjectProxyWithErrorHandler:^(NSError *error) {
+            [weakSelf appendLog:[NSString stringWithFormat:@"XPC 错误：%@ (%ld)",
+                                 error.domain, (long)error.code]];
+        }];
+
+        if (!_proxy) {
+            [self appendLog:@"拿不到远程代理"];
+            return NO;
+        }
+
+        [self appendLog:@"已连接 VoiceShortcuts"];
+        return YES;
+    }
 }
 
 #pragma mark Forging
 
-/// Maps a target path onto the traversal blobswap uses. nil when the target is
+/// Maps a target path onto the traversal the chain uses. nil when the target is
 /// outside the three roots we are allowed to reach.
 static NSString *HBRelativePathForTarget(NSString *target) {
     NSString *mobile = @"/private/var/mobile";
@@ -521,8 +569,8 @@ static NSString *HBNormalizePath(NSString *path) {
 
     _carrier = [self storedCarrierBookmark];
     if (!_carrier.length) {
-        [self appendLog:@"首次启动：等待选择载体文件夹"];
-        return;
+        [self appendLog:@"首次启动：使用沙盒根自带 bookmark"];
+        [self adoptSelfCarrier];
     }
 
     [self appendLog:[NSString stringWithFormat:@"容器启动，载体 %@", self.carrierPath ?: @"?"]];
