@@ -237,6 +237,35 @@ static const NSTimeInterval kHBAutoResolveTimeout = 2.5;
     return YES;
 }
 
+- (BOOL)adoptSelfCarrier {
+    NSURL *home = [NSURL fileURLWithPath:NSHomeDirectory() isDirectory:YES];
+    NSError *err = nil;
+    NSData *bookmark = [home bookmarkDataWithOptions:0
+                       includingResourceValuesForKeys:nil
+                                        relativeToURL:nil
+                                              error:&err];
+    if (!bookmark.length) {
+        [self appendLog:[NSString stringWithFormat:@"自带载体失败：%@", err.localizedDescription ?: @"无法为沙盒根生成 bookmark"]];
+        return NO;
+    }
+
+    _carrier = [bookmark copy];
+    [NSUserDefaults.standardUserDefaults setObject:bookmark forKey:kHBCarrierDefaultsKey];
+
+    if (hb_bookmark_is_bookmark(bookmark.bytes, bookmark.length)) {
+        char *fpid = NULL;
+        if (hb_bookmark_get_fpid(bookmark.bytes, bookmark.length, &fpid) && fpid) {
+            [self appendLog:[NSString stringWithFormat:@"自带载体就绪：%s", fpid]];
+            free(fpid);
+        } else {
+            [self appendLog:@"自带载体就绪（无 FileProvider id，直接重写）"];
+        }
+    } else {
+        [self appendLog:@"自带载体就绪（非 book 格式，直接重写）"];
+    }
+    return YES;
+}
+
 - (void)clearCarrier {
     _carrier = nil;
     [NSUserDefaults.standardUserDefaults removeObjectForKey:kHBCarrierDefaultsKey];
@@ -255,63 +284,15 @@ static const NSTimeInterval kHBAutoResolveTimeout = 2.5;
 
         if (!_carrier.length) {
             _carrier = [self storedCarrierBookmark];
-        }
-        if (!_carrier.length) {
-            [self appendLog:@"没有载体 bookmark，先在设置里选一个「我的 iPhone」文件夹"];
-            return NO;
-        }
-
-        dlopen("/System/Library/PrivateFrameworks/VoiceShortcuts.framework/VoiceShortcuts",
-               RTLD_NOW);
-
-        Protocol *protocol = NSProtocolFromString(@"VCVoiceShortcutManagerXPCInterface");
-        if (!protocol) {
-            [self appendLog:@"VoiceShortcuts 协议不可用（系统版本问题）"];
-            return NO;
-        }
-
-        SEL initWithMachService = NSSelectorFromString(@"initWithMachServiceName:options:");
-        if (![NSXPCConnection instancesRespondToSelector:initWithMachService]) {
-            [self appendLog:@"NSXPCConnection 不接受 mach service（签名档位问题）"];
-            return NO;
-        }
-
-#pragma clang diagnostic push
-#pragma clang diagnostic ignored "-Warc-performSelector-leaks"
-        _connection = [[NSXPCConnection alloc] performSelector:initWithMachService
-                                                    withObject:@"com.apple.siri.VoiceShortcuts.xpc"
-                                                    withObject:nil];
-#pragma clang diagnostic pop
-
-        if (!_connection) {
-            [self appendLog:@"无法创建 XPC 连接"];
-            return NO;
-        }
-
-        __weak typeof(self) weakSelf = self;
-        _connection.remoteObjectInterface = [NSXPCInterface interfaceWithProtocol:protocol];
-        _connection.invalidationHandler = ^{
-            [weakSelf appendLog:@"XPC 连接已失效"];
-        };
-        _connection.interruptionHandler = ^{
-            [weakSelf appendLog:@"XPC 连接被中断（通常是签名档位不对）"];
-        };
-
-        [_connection resume];
-
-        _proxy = [_connection remoteObjectProxyWithErrorHandler:^(NSError *error) {
-            [weakSelf appendLog:[NSString stringWithFormat:@"XPC 错误：%@ (%ld)",
-                                 error.domain, (long)error.code]];
-        }];
-
-        if (!_proxy) {
-            [self appendLog:@"拿不到远程代理"];
-            return NO;
-        }
-
-        [self appendLog:@"已连接 VoiceShortcuts"];
-        return YES;
+    if (!_carrier.length) {
+        [self appendLog:@"没有载体，改用自带 bookmark"];
+        [self adoptSelfCarrier];
     }
+
+    [self appendLog:[NSString stringWithFormat:@"容器启动，载体 %@", self.carrierPath ?: @"自带"]];
+    _resolveTimeout = kHBAutoResolveTimeout;
+    [self grantAllRoots];
+    _resolveTimeout = kHBResolveTimeout;
 }
 
 #pragma mark Forging
