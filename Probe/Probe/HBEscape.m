@@ -191,8 +191,32 @@ static const NSTimeInterval kHBAutoResolveTimeout = 2.5;
 
 #pragma mark Carrier
 
++ (NSURL *)carrierFileURL {
+    NSURL *docs = [[NSFileManager defaultManager] URLsForDirectory:NSDocumentDirectory
+                                                         inDomains:NSUserDomainMask].firstObject;
+    return [docs URLByAppendingPathComponent:@"HBCarrier.bookmark"];
+}
+
++ (void)writeCarrierFile:(NSData *)data {
+    NSURL *url = [self carrierFileURL];
+    if (!url) return;
+    if (data.length) {
+        [data writeToURL:url atomically:YES];
+    } else {
+        [[NSFileManager defaultManager] removeItemAtURL:url error:nil];
+    }
+}
+
++ (nullable NSData *)carrierFromFile {
+    NSURL *url = [self carrierFileURL];
+    return url ? [NSData dataWithContentsOfURL:url] : nil;
+}
+
 - (nullable NSData *)storedCarrierBookmark {
-    NSData *data = [NSUserDefaults.standardUserDefaults dataForKey:kHBCarrierDefaultsKey];
+    NSData *data = [HBEscape carrierFromFile];
+    if (!data.length) {
+        data = [NSUserDefaults.standardUserDefaults dataForKey:kHBCarrierDefaultsKey];
+    }
     if (data.length && hb_bookmark_has_fpid(data.bytes, data.length)) {
         return data;
     }
@@ -200,7 +224,8 @@ static const NSTimeInterval kHBAutoResolveTimeout = 2.5;
 }
 
 - (BOOL)hasCarrier {
-    return _carrier.length > 0;
+    if (_carrier.length) return YES;
+    return [self storedCarrierBookmark].length > 0;
 }
 
 - (NSString *)carrierPath {
@@ -234,6 +259,10 @@ static const NSTimeInterval kHBAutoResolveTimeout = 2.5;
 
     _carrier = [bookmark copy];
     [NSUserDefaults.standardUserDefaults setObject:bookmark forKey:kHBCarrierDefaultsKey];
+    [NSUserDefaults.standardUserDefaults synchronize];
+    [HBEscape writeCarrierFile:bookmark];
+    [self appendLog:[NSString stringWithFormat:@"载体已写入磁盘：%@",
+                     [HBEscape carrierFileURL].path.lastPathComponent]];
     return YES;
 }
 
@@ -251,6 +280,8 @@ static const NSTimeInterval kHBAutoResolveTimeout = 2.5;
 
     _carrier = [bookmark copy];
     [NSUserDefaults.standardUserDefaults setObject:bookmark forKey:kHBCarrierDefaultsKey];
+    [NSUserDefaults.standardUserDefaults synchronize];
+    [HBEscape writeCarrierFile:bookmark];
 
     if (hb_bookmark_is_bookmark(bookmark.bytes, bookmark.length)) {
         char *fpid = NULL;
@@ -275,6 +306,7 @@ static const NSTimeInterval kHBAutoResolveTimeout = 2.5;
     _carrier = nil;
     [NSUserDefaults.standardUserDefaults removeObjectForKey:kHBCarrierDefaultsKey];
     [NSUserDefaults.standardUserDefaults synchronize];
+    [HBEscape writeCarrierFile:nil];
 
     [self clearLog];
     [self appendLog:@"记忆已清除：载体、根状态与日志"];
@@ -284,6 +316,7 @@ static const NSTimeInterval kHBAutoResolveTimeout = 2.5;
 - (void)clearCarrier {
     _carrier = nil;
     [NSUserDefaults.standardUserDefaults removeObjectForKey:kHBCarrierDefaultsKey];
+    [HBEscape writeCarrierFile:nil];
     [self appendLog:@"载体已清除"];
 }
 
@@ -299,6 +332,9 @@ static const NSTimeInterval kHBAutoResolveTimeout = 2.5;
 
         if (!_carrier.length) {
             _carrier = [self storedCarrierBookmark];
+            [self appendLog:_carrier.length
+                ? [NSString stringWithFormat:@"启动时读到载体：%@", self.carrierPath ?: @"?"]
+                : @"启动时没有读到载体"];
         }
         if (!_carrier.length) {
             [self appendLog:@"没有现成 bookmark，改用沙盒根自带的"];
@@ -534,15 +570,19 @@ static NSString *HBNormalizePath(NSString *path) {
                 }
 
                 BOOL readable = access(target.fileSystemRepresentation, R_OK) == 0;
-                if (handle < 0 && !readable) {
-                    lastFailure = [NSString stringWithFormat:@"consume 失败（handle=%lld）", handle];
+                if (handle < 0 || !readable) {
+                    lastFailure = [NSString stringWithFormat:@"%@（可读=%d，handle=%lld）",
+                                   resolved.lastPathComponent ?: relative.lastPathComponent,
+                                   readable, handle];
+                    [self appendLog:[NSString stringWithFormat:@"%@ 解析为 %@ 但不可读（handle=%lld），换下一组",
+                                     target, resolved ?: @"?", handle]];
                     continue;
                 }
 
-                [self appendLog:[NSString stringWithFormat:@"%@ 经 %@ 解析为 %@，可读=%d",
-                                 target, provider.lastPathComponent, resolved ?: @"?", readable]];
+                [self appendLog:[NSString stringWithFormat:@"%@ 经 %@ 解析为 %@，可读=1",
+                                 target, provider.lastPathComponent, resolved ?: @"?"]];
                 [self setStatus:entry
-                        granted:(handle >= 0 || readable)
+                        granted:YES
                         message:@"已授权"];
                 return YES;
             }
