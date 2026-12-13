@@ -97,7 +97,7 @@ static const NSTimeInterval kHBAutoResolveTimeout = 2.5;
 }
 
 + (NSArray<NSString *> *)seedRoots {
-    return @[ HBRootMobile, HBRootAppContainers, HBRootMedia, HBRootLibrary ];
+    return @[ HBRootAppContainers, HBRootMedia, HBRootLibrary ];
 }
 
 /// Everything under /private/var/mobile that exists. Only meaningful after at
@@ -418,18 +418,27 @@ static NSString *HBRelativePathForTarget(NSString *target) {
 /// Traversal depths worth trying for a target, deepest first.
 static NSArray<NSString *> *HBRelativeCandidatesForTarget(NSString *target) {
     NSString *mobile = @"/private/var/mobile";
-    BOOL isMobileRoot = [target isEqualToString:mobile];
-    if (!isMobileRoot && ![target hasPrefix:[mobile stringByAppendingString:@"/"]]) return @[];
+    if (![target hasPrefix:[mobile stringByAppendingString:@"/"]]) return @[];
 
-    NSString *suffix = isMobileRoot ? @"" : [target substringFromIndex:mobile.length + 1];
+    NSString *suffix = [target substringFromIndex:mobile.length + 1];
     BOOL containers = [suffix isEqualToString:@"Containers"] || [suffix hasPrefix:@"Containers/"];
 
+    // The provider normalises "..", so several depths can reach the same place.
+    // Library only answers from the shallow end, Containers from the deep end,
+    // so try a spread instead of one guessed number.
+    NSArray<NSNumber *> *depths;
+    if (containers) {
+        depths = @[@4, @5, @6, @3, @2];
+    } else if ([suffix isEqualToString:@"Library"]) {
+        depths = @[@2, @3, @1, @4, @5, @6];
+    } else {
+        depths = @[@5, @6, @4, @7, @3, @2];
+    }
+
     NSMutableArray<NSString *> *out = [NSMutableArray array];
-    NSInteger base = containers ? 4 : 5;
-    if (suffix.length == 0) base = 5;
-    NSInteger from = containers ? base : base - 1;
-    NSInteger to = containers ? base + 1 : base + 2;
-    for (NSInteger depth = from; depth <= to; depth++) {
+    for (NSNumber *depthNumber in depths) {
+        NSInteger depth = depthNumber.integerValue;
+        if (depth < 1) continue;
         NSMutableString *dots = [NSMutableString string];
         for (NSInteger i = 0; i < depth; i++) [dots appendString:@"../"];
         [out addObject:[dots stringByAppendingString:suffix]];
@@ -591,8 +600,12 @@ static NSString *HBNormalizePath(NSString *path) {
             }
         }
 
-        [self appendLog:[NSString stringWithFormat:@"%@ 未打通：%@", target, lastFailure]];
-        [self setStatus:entry granted:NO message:lastFailure];
+        BOOL protectedRoot = [target hasSuffix:@"/Library"];
+        [self appendLog:[NSString stringWithFormat:@"%@ 未打通：%@%@",
+                         target, lastFailure,
+                         protectedRoot ? @"（系统数据保护，无法伪造，不影响使用）" : @""]];
+        [self setStatus:entry granted:NO
+                 message:protectedRoot ? @"系统保护，无法伪造" : lastFailure];
         return NO;
     }
 }
