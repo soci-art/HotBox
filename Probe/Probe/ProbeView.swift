@@ -41,7 +41,7 @@ struct ProbeView: View {
             }
         }
         .animation(.spring(response: 0.42, dampingFraction: 0.72), value: model.passed)
-        .task { if model.hasCarrier { model.run() } }
+        .task { model.restoreIfPossible() }
         .fileImporter(isPresented: $picking,
                       allowedContentTypes: [.folder],
                       allowsMultipleSelection: false) { result in
