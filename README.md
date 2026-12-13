@@ -4,7 +4,7 @@
 
 A probe for the hotd0g chain on iOS. It does not host apps — it does one thing: prove that **siri XPC → forged FileProvider bookmark → sandbox extension** still works on your build and your signing, and show exactly which step breaks when it doesn't.
 
-Built on the work of [lostfnm](https://github.com/lostfnm/hotd0g) (the escape) and [rooootdev](https://github.com/rooootdev/blobswap) (bookmark forging and the carrier-folder trick).
+Built on [hotd0g](https://github.com/lostfnm/hotd0g) by lostfnm.
 
 ## The chain
 
@@ -53,4 +53,4 @@ CI (`.github/workflows/build.yml`) is manual only: Actions → Xcode - Build →
 
 ## License
 
-AGPL-3.0. Contains code derived from blobswap (GPL-3.0), combined here under AGPL-3.0.
+AGPL-3.0. The chain itself comes from hotd0g; see that project for its own terms.

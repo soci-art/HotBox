@@ -4,7 +4,7 @@
 
 一个 hotd0g 链路的探针。它不装 App，只做一件事：证明 **siri XPC → 伪造 FileProvider bookmark → 沙盒扩展** 在你这个系统版本、这套签名下还通，并在不通时指出断在哪一步。
 
-基于 [lostfnm](https://github.com/lostfnm/hotd0g)（漏洞本体）与 [rooootdev](https://github.com/rooootdev/blobswap)（bookmark 伪造与载体文件夹方案）。
+基于 lostfnm 的 [hotd0g](https://github.com/lostfnm/hotd0g)。
 
 ## 链路
 
@@ -53,4 +53,4 @@ CI（`.github/workflows/build.yml`）只手动触发：Actions → Xcode - Build
 
 ## 许可
 
-AGPL-3.0。包含源自 blobswap（GPL-3.0）的代码，在此以 AGPL-3.0 合并。
+AGPL-3.0。链路本身来自 hotd0g，其条款见上游项目。
