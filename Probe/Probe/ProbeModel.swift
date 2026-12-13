@@ -62,8 +62,7 @@ final class ProbeModel: ObservableObject {
     var total: Int { rows.count }
 
     func shortName(_ path: String) -> String {
-        if path == "/private/var/mobile" { return "mobile 根" }
-        if path.hasSuffix("Containers/Data/Application") { return "应用容器" }
+        if path.hasSuffix("/Containers") { return "应用容器" }
         if path.hasSuffix("/Media") { return "相册媒体" }
         if path.hasSuffix("/Library") { return "系统资料库" }
         return (path as NSString).lastPathComponent
@@ -74,18 +73,14 @@ final class ProbeModel: ObservableObject {
     /// Containers and Media are what every hotd0g app needs. Library is data
     /// protected on modern builds: the provider refuses to resolve it, so it is
     /// reported but never decides the verdict.
-    var essentialRows: [HBEscapeRootStatus] {
-        rows.filter {
-            $0.path.hasSuffix("Containers/Data/Application") || $0.path.hasSuffix("/Media")
-        }
-    }
+    var essentialRows: [HBEscapeRootStatus] { rows }
     var essentialGranted: Int { essentialRows.filter(\.granted).count }
     var essentialTotal: Int { max(essentialRows.count, 1) }
     var libraryBlocked: Bool {
         rows.contains { $0.path.hasSuffix("/Library") && !$0.granted }
     }
 
-    var allHot: Bool { finished && !essentialRows.isEmpty && essentialGranted == essentialRows.count }
+    var allHot: Bool { finished && !rows.isEmpty && granted == rows.count }
     var partial: Bool { finished && granted > 0 && !allHot }
     var passed: Bool { allHot }
 
