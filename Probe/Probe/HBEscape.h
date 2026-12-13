@@ -12,7 +12,7 @@
 //  Because a guest app is dlopen()ed into this very process, one grant covers
 //  the container UI and every imported app. No helper app, no token paste.
 //
-//  hotd0g: lostfnm. blobswap: rooootdev. Ported for HotBox (AGPL-3.0).
+//  hotd0g: lostfnm. Probe build for HotBox (AGPL-3.0).
 //
 
 #import <Foundation/Foundation.h>
@@ -59,6 +59,9 @@ extern NSNotificationName const HBEscapeDidChangeNotification;
 /// The folder contents are never read; only its FileProvider id is borrowed.
 - (BOOL)storeCarrierBookmark:(NSData *)bookmark error:(NSString *_Nullable *_Nullable)error;
 - (BOOL)adoptSelfCarrier;
+
+/// Wipes the remembered carrier, the logs and every root status.
+- (void)forgetAll;
 - (void)clearCarrier;
 - (nullable NSData *)storedCarrierBookmark;
 
