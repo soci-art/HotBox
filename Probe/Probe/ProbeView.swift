@@ -90,7 +90,7 @@ struct ProbeView: View {
                     Image(systemName: model.passed ? "checkmark.seal.fill" : "exclamationmark.triangle.fill")
                         .font(.system(size: 18, weight: .bold))
                     Text(model.passed
-                         ? "链路通 · 应用容器与相册媒体已授权，其他 hotd0g App 可用"
+                         ? "链路通 · 全部 \(model.granted) 个根已授权，其他 hotd0g App 可用"
                          : "部分通 · 只点亮 \(model.granted)/\(model.total) 个根：\(model.failedRoots.joined(separator: "、")) 被拒")
                         .font(.system(size: 13.5, weight: .bold))
                         .fixedSize(horizontal: false, vertical: true)
