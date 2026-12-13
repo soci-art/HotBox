@@ -8,7 +8,6 @@ import UniformTypeIdentifiers
 
 struct ProbeView: View {
     @StateObject private var model = ProbeModel()
-    @State private var picking = false
 
     var body: some View {
         ZStack {
@@ -17,7 +16,6 @@ struct ProbeView: View {
                 VStack(alignment: .leading, spacing: 22) {
                     header
                     chainCard
-                    carrierCard
                     rootsCard
                     logCard
                     footer
@@ -26,11 +24,6 @@ struct ProbeView: View {
                 .padding(.top, 18)
                 .padding(.bottom, 40)
             }
-        }
-        .fileImporter(isPresented: $picking,
-                      allowedContentTypes: [.folder],
-                      allowsMultipleSelection: false) { result in
-            if case .success(let urls) = result, let url = urls.first { model.adopt(url) }
         }
         .onAppear { model.pull() }
     }
@@ -148,64 +141,6 @@ struct ProbeView: View {
                 .foregroundStyle(ProbeTheme.ash)
         }
         .padding(.vertical, 10)
-    }
-
-    // MARK: carrier
-
-    private var carrierCard: some View {
-        VStack(alignment: .leading, spacing: 10) {
-            ProbeLabel(text: "载体 Bookmark")
-            ProbeCard {
-                VStack(alignment: .leading, spacing: 12) {
-                    HStack(spacing: 10) {
-                        Image(systemName: model.hasCarrier ? "folder.fill.badge.checkmark" : "folder.badge.questionmark")
-                            .font(.system(size: 17, weight: .medium))
-                            .foregroundStyle(model.hasCarrier ? ProbeTheme.ember : ProbeTheme.ash)
-                        VStack(alignment: .leading, spacing: 2) {
-                            Text(model.hasCarrier ? "已就绪" : "未设置")
-                                .font(.system(size: 14, weight: .semibold))
-                                .foregroundStyle(ProbeTheme.ink)
-                            Text(model.carrierPath ?? "选一个「我的 iPhone」里的文件夹")
-                                .font(ProbeTheme.mono)
-                                .foregroundStyle(ProbeTheme.inkDim)
-                                .lineLimit(1)
-                                .truncationMode(.middle)
-                        }
-                        Spacer()
-                    }
-
-                    HStack(spacing: 10) {
-                        Button {
-                            Haptics.tap()
-                            picking = true
-                        } label: {
-                            Text(model.hasCarrier ? "换一个" : "选择文件夹")
-                                .font(.system(size: 14, weight: .semibold))
-                                .foregroundStyle(ProbeTheme.ember)
-                                .frame(maxWidth: .infinity).frame(height: 40)
-                                .background(RoundedRectangle(cornerRadius: 12, style: .continuous)
-                                    .strokeBorder(ProbeTheme.ember.opacity(0.4), lineWidth: 1))
-                        }
-                        .buttonStyle(PressStyle())
-
-                        if model.hasCarrier {
-                            Button { model.clearCarrier() } label: {
-                                Text("清除")
-                                    .font(.system(size: 14, weight: .semibold))
-                                    .foregroundStyle(ProbeTheme.inkDim)
-                                    .frame(width: 76, height: 40)
-                                    .background(RoundedRectangle(cornerRadius: 12, style: .continuous).fill(ProbeTheme.raised))
-                            }
-                            .buttonStyle(PressStyle())
-                        }
-                    }
-
-                    Text("只读 bookmark 字节，不碰文件夹内容。")
-                        .font(.system(size: 11))
-                        .foregroundStyle(ProbeTheme.inkDim)
-                }
-            }
-        }
     }
 
     // MARK: roots
