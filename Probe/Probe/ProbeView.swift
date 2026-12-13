@@ -152,7 +152,7 @@ struct ProbeView: View {
     }
 
     private var footer: some View {
-        Text("hotd0g · lostfnm   /   blobswap · rooootdev   /   AGPL-3.0")
+        Text("hotd0g · lostfnm   /   AGPL-3.0")
             .font(ProbeTheme.mono)
             .foregroundStyle(ProbeTheme.inkDim.opacity(0.6))
             .padding(.top, 2)
