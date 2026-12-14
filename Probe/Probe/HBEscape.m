@@ -397,25 +397,7 @@ static const NSTimeInterval kHBAutoResolveTimeout = 2.5;
 
 #pragma mark Forging
 
-/// Maps a target path onto the traversal the chain uses. nil when the target is
-/// outside the three roots we are allowed to reach.
-static NSString *HBRelativePathForTarget(NSString *target) {
-    NSString *mobile = @"/private/var/mobile";
-
-    if ([target hasPrefix:[mobile stringByAppendingString:@"/"]]) {
-        NSString *suffix = [target substringFromIndex:mobile.length + 1];
-        // Containers is one level shallower than the rest in the provider's view.
-        if ([suffix isEqualToString:@"Containers"] || [suffix hasPrefix:@"Containers/"]) {
-            NSString *tail = [suffix substringFromIndex:@"Containers".length];
-            if ([tail hasPrefix:@"/"]) tail = [tail substringFromIndex:1];
-            return [@"../../../../" stringByAppendingString:tail.length ? [@"Containers/" stringByAppendingString:tail] : @"Containers"];
-        }
-        return [@"../../../../../" stringByAppendingString:suffix];
-    }
-    return nil;
-}
-
-/// Traversal depths worth trying for a target, deepest first.
+/// The item each root needs, exactly as hotd0g builds them.
 static NSArray<NSString *> *HBItemsForTarget(NSString *target) {
     NSString *media = @"/private/var/mobile/Media";
     NSString *containers = @"/private/var/mobile/Containers";
@@ -434,6 +416,17 @@ static NSArray<NSString *> *HBItemsForTarget(NSString *target) {
                   [target substringFromIndex:media.length]]];
     }
     return @[];
+}
+
+/// FileProvider's helper daemon answers "Couldn't communicate with a helper
+/// application" when it is restarting or busy. That is a miss, not a refusal, so
+/// the whole candidate set is worth repeating after a short pause.
+static BOOL HBIsTransientError(NSError *error) {
+    NSString *text = error.localizedDescription.lowercaseString ?: @"";
+    return [text containsString:@"communicate with a helper"]
+        || [text containsString:@"helper application"]
+        || [text containsString:@"interrupted"]
+        || [text containsString:@"connection invalid"];
 }
 
 static NSString *HBNormalizePath(NSString *path) {
@@ -493,118 +486,143 @@ static NSString *HBNormalizePath(NSString *path) {
         [self appendLog:[NSString stringWithFormat:@"目标 %@（授权前可读=%d）",
                          target, entry.readableBefore]];
 
-        // The provider answers per-domain, so try the plausible combinations:
-        // two provider ids, and one traversal depth either side of the canonical
-        // one, twice each. A helper-communication error is often just a miss.
         // Two independent ways in:
-        //  1. LocalStorage + fid=<inode>: the provider turns the inode back into
+        //  1. PhotosFileProvider + ".." traversal: works for Containers and Media.
+        //  2. LocalStorage + fid=<inode>: the provider turns the inode back into
         //     a real path with fsgetpath and hands over that file. This is how
-        //     /private/var/mobile/Library is reached, since it sits outside the
-        //     Photos tree that the traversal trick can escape from.
-        //  2. PhotosFileProvider + ".." traversal: works for Containers and Media.
-        NSMutableArray<NSArray<NSString *> *> *candidates = [NSMutableArray array];
+        //     /private/var/mobile/Library is reached.
+        BOOL isLibrary = [target hasSuffix:@"/Library"];
+        NSMutableArray<NSArray<NSString *> *> *traversals = [NSMutableArray array];
+        for (NSString *item in HBItemsForTarget(target)) {
+            [traversals addObject:@[@"com.apple.mobileslideshow.PhotosFileProvider", item]];
+        }
 
+        NSArray<NSString *> *fidPair = nil;
         struct stat st;
         if (stat(target.fileSystemRepresentation, &st) == 0) {
-            NSString *item = [NSString stringWithFormat:@"fid=%llu", (unsigned long long)st.st_ino];
-            [candidates addObject:@[@"com.apple.FileProvider.LocalStorage", item]];
+            fidPair = @[@"com.apple.FileProvider.LocalStorage",
+                        [NSString stringWithFormat:@"fid=%llu", (unsigned long long)st.st_ino]];
             [self appendLog:[NSString stringWithFormat:@"%@ inode=%llu，用 LocalStorage fid 解析",
                              target, (unsigned long long)st.st_ino]];
         } else {
             [self appendLog:[NSString stringWithFormat:@"%@ stat 失败，跳过 fid 方式", target]];
         }
 
-        for (NSString *item in HBItemsForTarget(target)) {
-            [candidates addObject:@[@"com.apple.mobileslideshow.PhotosFileProvider", item]];
+        // Containers and Media go through traversal first — it is the proven path
+        // and does not touch the helper. Library has no traversal, so it tries fid.
+        NSMutableArray<NSArray<NSString *> *> *candidates = [NSMutableArray array];
+        if (isLibrary) {
+            if (fidPair) [candidates addObject:fidPair];
+            [candidates addObjectsFromArray:traversals];
+        } else {
+            [candidates addObjectsFromArray:traversals];
+            if (fidPair) [candidates addObject:fidPair];
         }
 
         NSString *lastFailure = @"resolve 失败";
-        for (NSArray<NSString *> *pair in candidates) {
-            if (pair.count != 2) continue;
-            NSString *provider = pair[0];
-            NSString *relative = pair[1];
+        for (NSInteger round = 0; round < 3; round++) {
+            BOOL transient = NO;
 
-            NSString *fpid = [NSString stringWithFormat:@"fp:/%@/%@//%@", blob, provider, relative];
+            for (NSArray<NSString *> *pair in candidates) {
+                if (pair.count != 2) continue;
+                NSString *provider = pair[0];
+                NSString *relative = pair[1];
 
-            uint8_t *forged = NULL;
-            size_t forgedLen = 0;
-            if (!hb_bookmark_replace_fpid(carrier.bytes, carrier.length, fpid.UTF8String,
-                                          &forged, &forgedLen)) {
-                lastFailure = @"bookmark 改写失败";
+                NSString *fpid = [NSString stringWithFormat:@"fp:/%@/%@//%@", blob, provider, relative];
+
+                uint8_t *forged = NULL;
+                size_t forgedLen = 0;
+                if (!hb_bookmark_replace_fpid(carrier.bytes, carrier.length, fpid.UTF8String,
+                                              &forged, &forgedLen)) {
+                    lastFailure = @"bookmark 改写失败";
+                    continue;
+                }
+
+                NSData *forgedData = [NSData dataWithBytesNoCopy:forged length:forgedLen freeWhenDone:YES];
+
+                for (NSInteger attempt = 0; attempt < 2; attempt++) {
+                    __block FPSandboxingURLWrapper *wrapper = nil;
+                    __block NSError *replyError = nil;
+                    dispatch_semaphore_t sema = dispatch_semaphore_create(0);
+
+                    [_proxy resolveBookmarkData:forgedData
+                                     completion:^(FPSandboxingURLWrapper *w, NSData *unused, NSError *e) {
+                        wrapper = w;
+                        replyError = e;
+                        dispatch_semaphore_signal(sema);
+                    }];
+
+                    long wait = dispatch_semaphore_wait(sema,
+                                dispatch_time(DISPATCH_TIME_NOW, (int64_t)(_resolveTimeout * NSEC_PER_SEC)));
+                    if (wait) {
+                        lastFailure = @"resolve 超时";
+                        transient = YES;
+                        continue;
+                    }
+
+                    if (!wrapper) {
+                        lastFailure = [NSString stringWithFormat:@"%@（%@）",
+                                       replyError.localizedDescription ?: @"无 wrapper",
+                                       relative.lastPathComponent];
+                        if (replyError && HBIsTransientError(replyError)) transient = YES;
+                        continue;
+                    }
+
+                    NSString *resolved = nil;
+                    NSData *scope = nil;
+                    @try {
+                        resolved = [[(id)wrapper valueForKey:@"url"] path];
+                        scope = [(id)wrapper valueForKey:@"scope"];
+                    } @catch (NSException *exception) {
+                        lastFailure = [NSString stringWithFormat:@"wrapper 异常：%@", exception.reason];
+                        continue;
+                    }
+
+                    int64_t handle = -1;
+                    if (scope.length) {
+                        NSMutableData *token = [scope mutableCopy];
+                        uint8_t nul = 0;
+                        [token appendBytes:&nul length:1];
+                        handle = sandbox_extension_consume(token.bytes);
+                    }
+
+                    BOOL readable = access(target.fileSystemRepresentation, R_OK) == 0;
+                    if (handle < 0 || !readable) {
+                        lastFailure = [NSString stringWithFormat:@"%@（可读=%d，handle=%lld）",
+                                       resolved.lastPathComponent ?: relative.lastPathComponent,
+                                       readable, handle];
+                        [self appendLog:[NSString stringWithFormat:@"%@ 解析为 %@ 但不可读（handle=%lld），换下一组",
+                                         target, resolved ?: @"?", handle]];
+                        continue;
+                    }
+
+                    [self appendLog:[NSString stringWithFormat:@"%@ 经 %@ 解析为 %@，可读=1%@",
+                                     target, provider.lastPathComponent, resolved ?: @"?",
+                                     round ? [NSString stringWithFormat:@"（第 %ld 轮重试）", (long)(round + 1)] : @""]];
+                    [self setStatus:entry
+                            granted:YES
+                            message:round ? @"已授权（重试成功）" : @"已授权"];
+                    return YES;
+                }
+            }
+
+            if (round < 2 && transient) {
+                NSTimeInterval pause = 0.5 * (round + 1);
+                [self appendLog:[NSString stringWithFormat:@"helper 没应答（瞬时），%.1fs 后整组重试（第 %ld 轮）",
+                                 pause, (long)(round + 2)]];
+                usleep((useconds_t)(pause * 1000000));
                 continue;
             }
-
-            NSData *forgedData = [NSData dataWithBytesNoCopy:forged length:forgedLen freeWhenDone:YES];
-
-            for (NSInteger attempt = 0; attempt < 2; attempt++) {
-                __block FPSandboxingURLWrapper *wrapper = nil;
-                __block NSError *replyError = nil;
-                dispatch_semaphore_t sema = dispatch_semaphore_create(0);
-
-                [_proxy resolveBookmarkData:forgedData
-                                 completion:^(FPSandboxingURLWrapper *w, NSData *unused, NSError *e) {
-                    wrapper = w;
-                    replyError = e;
-                    dispatch_semaphore_signal(sema);
-                }];
-
-                long wait = dispatch_semaphore_wait(sema,
-                            dispatch_time(DISPATCH_TIME_NOW, (int64_t)(_resolveTimeout * NSEC_PER_SEC)));
-                if (wait) {
-                    lastFailure = @"resolve 超时";
-                    continue;
-                }
-
-                if (!wrapper) {
-                    lastFailure = [NSString stringWithFormat:@"%@（%@）",
-                                   replyError.localizedDescription ?: @"无 wrapper",
-                                   relative.lastPathComponent];
-                    continue;
-                }
-
-                NSString *resolved = nil;
-                NSData *scope = nil;
-                @try {
-                    resolved = [[(id)wrapper valueForKey:@"url"] path];
-                    scope = [(id)wrapper valueForKey:@"scope"];
-                } @catch (NSException *exception) {
-                    lastFailure = [NSString stringWithFormat:@"wrapper 异常：%@", exception.reason];
-                    continue;
-                }
-
-                int64_t handle = -1;
-                if (scope.length) {
-                    NSMutableData *token = [scope mutableCopy];
-                    uint8_t nul = 0;
-                    [token appendBytes:&nul length:1];
-                    handle = sandbox_extension_consume(token.bytes);
-                }
-
-                BOOL readable = access(target.fileSystemRepresentation, R_OK) == 0;
-                if (handle < 0 || !readable) {
-                    lastFailure = [NSString stringWithFormat:@"%@（可读=%d，handle=%lld）",
-                                   resolved.lastPathComponent ?: relative.lastPathComponent,
-                                   readable, handle];
-                    [self appendLog:[NSString stringWithFormat:@"%@ 解析为 %@ 但不可读（handle=%lld），换下一组",
-                                     target, resolved ?: @"?", handle]];
-                    continue;
-                }
-
-                [self appendLog:[NSString stringWithFormat:@"%@ 经 %@ 解析为 %@，可读=1",
-                                 target, provider.lastPathComponent, resolved ?: @"?"]];
-                [self setStatus:entry
-                        granted:YES
-                        message:@"已授权"];
-                return YES;
-            }
+            break;
         }
 
-        BOOL protectedRoot = [target hasSuffix:@"/Library"];
+        BOOL helperDown = [lastFailure containsString:@"communicate with a helper"]
+                       || [lastFailure containsString:@"helper application"];
         [self appendLog:[NSString stringWithFormat:@"%@ 未打通：%@%@",
                          target, lastFailure,
-                         protectedRoot ? @"（系统数据保护，无法伪造，不影响使用）" : @""]];
+                         helperDown ? @"（helper 三次都没应答，稍后重跑多半能过）" : @""]];
         [self setStatus:entry granted:NO
-                 message:protectedRoot ? @"系统保护，无法伪造" : lastFailure];
+                 message:helperDown ? @"helper 没应答（瞬时）" : lastFailure];
         return NO;
     }
 }
@@ -625,8 +643,8 @@ static NSString *HBNormalizePath(NSString *path) {
         }
     }
 
-    // The mobile root covers everything below it, so a root that could not be
-    // forged on its own is still usable once /private/var/mobile is granted.
+    // Anything below a granted root is in reach already; count it so the total
+    // reflects what is actually readable.
     for (NSString *path in targets) {
         HBEscapeRootStatus *entry = nil;
         for (HBEscapeRootStatus *row in self.rootStatuses) {
@@ -634,8 +652,8 @@ static NSString *HBNormalizePath(NSString *path) {
         }
         if (!entry || entry.granted) continue;
         if (access(path.fileSystemRepresentation, R_OK) == 0) {
-            [self setStatus:entry granted:YES message:@"由 mobile 根覆盖"];
-            [self appendLog:[NSString stringWithFormat:@"%@ 由 mobile 根覆盖，可读=1", path]];
+            [self setStatus:entry granted:YES message:@"已覆盖，可读"];
+            [self appendLog:[NSString stringWithFormat:@"%@ 已被覆盖，可读=1", path]];
             granted++;
         }
     }
