@@ -91,7 +91,7 @@ struct ProbeView: View {
                         .font(.system(size: 18, weight: .bold))
                     Text(model.passed
                          ? "链路通 · 容器、媒体、资料库三个根都已授权，其他 hotd0g App 可用"
-                         : "部分通 · 只点亮 \(model.granted)/\(model.total) 个根：\(model.failedRoots.joined(separator: "、")) 被拒")
+                         : "部分通 · 只点亮 \(model.granted)/\(model.total) 个根：\(model.failedRoots.joined(separator: "、")) 没通")
                         .font(.system(size: 13.5, weight: .bold))
                         .fixedSize(horizontal: false, vertical: true)
                     Spacer(minLength: 0)
