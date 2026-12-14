@@ -247,8 +247,8 @@
 		AA0000000000000000000500 /* Build configuration list for PBXProject "HotBoxProbe" */ = {
 			isa = XCConfigurationList;
 			buildConfigurations = (
-				AA0000000000000000000000601 /* Debug */,
-				AA0000000000000000000000602 /* Release */,
+				AA0000000000000000000601 /* Debug */,
+				AA0000000000000000000602 /* Release */,
 			);
 			defaultConfigurationIsVisible = 0;
 			defaultConfigurationName = Release;
@@ -256,8 +256,8 @@
 		AA0000000000000000000501 /* Build configuration list for PBXNativeTarget "HotBox" */ = {
 			isa = XCConfigurationList;
 			buildConfigurations = (
-				AA0000000000000000000000603 /* Debug */,
-				AA0000000000000000000000604 /* Release */,
+				AA0000000000000000000603 /* Debug */,
+				AA0000000000000000000604 /* Release */,
 			);
 			defaultConfigurationIsVisible = 0;
 			defaultConfigurationName = Release;
