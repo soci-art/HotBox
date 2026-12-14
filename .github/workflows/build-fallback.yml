@@ -1,0 +1,43 @@
+name: Xcode - Build (fallback)
+
+on:
+  workflow_dispatch:
+
+jobs:
+  build:
+    runs-on: macos-26
+    steps:
+      - uses: actions/checkout@v6
+      - name: Show Xcode
+        run: xcodebuild -version
+      - name: Draw app icons
+        run: python3 Tools/make_icons.py
+      - name: Archive
+        run: |
+          set +e
+          xcodebuild archive \
+            -project Probe/HotBoxProbe.xcodeproj \
+            -scheme HotBox \
+            -sdk iphoneos -arch arm64 -configuration Release \
+            -archivePath archive \
+            CODE_SIGNING_ALLOWED=NO CODE_SIGNING_REQUIRED=NO \
+            INFOPLIST_FILE=Probe/Info.plist \
+            SWIFT_OBJC_BRIDGING_HEADER=Probe/Bridging.h > /tmp/build.log 2>&1
+          status=$?
+          if [ $status -ne 0 ]; then
+            grep -n -E ":[0-9]+:[0-9]+: (error|fatal error):" /tmp/build.log | head -40
+            { echo "### Build diagnostics"; echo '```'; grep -E "error:|error :" /tmp/build.log | head -40; echo '--- tail ---'; tail -60 /tmp/build.log; echo '```'; } >> "$GITHUB_STEP_SUMMARY"
+          fi
+          exit $status
+      - name: Package IPA
+        if: success()
+        run: |
+          mkdir -p Payload
+          cp -R archive.xcarchive/Products/Applications/HotBox.app Payload/
+          zip -r HotBox.ipa Payload
+      - name: Upload HotBox.ipa
+        if: success()
+        uses: actions/upload-artifact@v7
+        with:
+          name: HotBox.ipa
+          path: HotBox.ipa
