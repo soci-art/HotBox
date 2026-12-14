@@ -347,8 +347,11 @@ static const NSTimeInterval kHBAutoResolveTimeout = 2.5;
 
         Protocol *protocol = NSProtocolFromString(@"VCVoiceShortcutManagerXPCInterface");
         if (!protocol) {
-            [self appendLog:@"VoiceShortcuts 协议不可用（系统版本问题）"];
-            return NO;
+            // Deliberately no version check: if the system stops exporting that
+            // protocol name, keep going with our own declaration of the same
+            // selector and let the daemon's reply decide.
+            protocol = @protocol(HBVoiceShortcutManagerXPCInterface);
+            [self appendLog:@"系统没导出 VCVoiceShortcutManagerXPCInterface，改用本地声明的方法签名继续尝试"];
         }
 
         SEL initWithMachService = NSSelectorFromString(@"initWithMachServiceName:options:");
