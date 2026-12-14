@@ -1,5 +1,19 @@
 # HotBox release notes
 
+## 0.0.3
+
+### English
+
+- No version gate anywhere: the probe always runs the chain on whatever iOS it is installed on, and reports what the system actually answered.
+- If a future iOS stops exporting the `VCVoiceShortcutManagerXPCInterface` protocol under that name, the probe now falls back to its own declaration of the same selector and keeps going, instead of stopping early. The log says `系统没导出 VCVoiceShortcutManagerXPCInterface，改用本地声明的方法签名继续尝试`.
+- Failure reasons still come from the daemon's reply (`Couldn't communicate with a helper application`, `Access was denied`, `The file doesn't exist`, timeout), never from an assumed "this version is patched" rule.
+
+### 简体中文
+
+- 没有任何版本拦截：装到哪个 iOS 上就在哪个系统上真跑一遍链路，结论只来自系统实际返回。
+- 如果以后的 iOS 不再用这个类名导出 `VCVoiceShortcutManagerXPCInterface`，探针会改用本地声明的同名方法签名继续尝试，而不是提前停在连接这一步；日志写 `系统没导出 VCVoiceShortcutManagerXPCInterface，改用本地声明的方法签名继续尝试`。
+- 失败原因仍然来自 daemon 的回复（`Couldn't communicate with a helper application`、`Access was denied`、`The file doesn't exist`、超时），不做「这个版本大概修了」这类假设。
+
 ## 0.0.2
 
 ### English
